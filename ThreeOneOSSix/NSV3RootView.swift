@@ -135,13 +135,22 @@ struct NSV3ParticleField: View {
                 let time = context.date.timeIntervalSinceReferenceDate
                 for index in 0..<22 {
                     let seed = Double(index)
-                    let speed = 0.035 + (seed.truncatingRemainder(dividingBy: 5) * 0.005)
-                    let x = CGFloat(0.5 + 0.5 * sin(time * speed + seed * 2.7)) * size.width
-                    let y = CGFloat(0.5 + 0.5 * cos(time * speed * 0.82 + seed * 1.9)) * size.height
-                    let radius = CGFloat(1.0 + (index % 4) * 0.55)
-                    let glow = 0.10 + 0.14 * abs(sin(time * 0.31 + seed))
-                    let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-                    graphics.fill(Path(ellipseIn: rect), with: .color(accent.opacity(glow)))
+                    let speed = 0.035 + (seed.truncatingRemainder(dividingBy: 5.0) * 0.005)
+                    let phaseX = time * speed + seed * 2.7
+                    let phaseY = time * speed * 0.82 + seed * 1.9
+                    let waveX = 0.5 + 0.5 * sin(phaseX)
+                    let waveY = 0.5 + 0.5 * cos(phaseY)
+                    let x = CGFloat(waveX) * size.width
+                    let y = CGFloat(waveY) * size.height
+                    let radius = CGFloat(1.0 + Double(index % 4) * 0.55)
+                    let glowPhase = time * 0.31 + seed
+                    let glow = 0.10 + 0.14 * abs(sin(glowPhase))
+                    let diameter = radius * 2.0
+                    let originX = x - radius
+                    let originY = y - radius
+                    let rect = CGRect(x: originX, y: originY, width: diameter, height: diameter)
+                    let shading = GraphicsContext.Shading.color(accent.opacity(glow))
+                    graphics.fill(Path(ellipseIn: rect), with: shading)
                 }
             }
         }
