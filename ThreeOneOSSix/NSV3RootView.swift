@@ -136,8 +136,8 @@ struct NSV3ParticleField: View {
                 for index in 0..<22 {
                     let seed = Double(index)
                     let speed = 0.035 + (seed.truncatingRemainder(dividingBy: 5) * 0.005)
-                    let x = (0.5 + 0.5 * sin(time * speed + seed * 2.7)) * size.width
-                    let y = (0.5 + 0.5 * cos(time * speed * 0.82 + seed * 1.9)) * size.height
+                    let x = CGFloat(0.5 + 0.5 * sin(time * speed + seed * 2.7)) * size.width
+                    let y = CGFloat(0.5 + 0.5 * cos(time * speed * 0.82 + seed * 1.9)) * size.height
                     let radius = CGFloat(1.0 + (index % 4) * 0.55)
                     let glow = 0.10 + 0.14 * abs(sin(time * 0.31 + seed))
                     let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
@@ -153,7 +153,7 @@ struct NSV3ParticleField: View {
 
 @MainActor
 final class NSV3SyncCenter: ObservableObject {
-    @Published var online: Bool?
+    @Published var online: Bool? = nil
     @Published var isSyncing = false
     @Published var installed: Int
     @Published var lastSyncError: String?
@@ -630,11 +630,6 @@ struct NSV3RootView: View {
             .padding(.vertical, 9)
             .contentShape(Rectangle())
             .nsv3Glass(radius: 20)
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(isOn ? accent.opacity(0.72) : Color.clear, lineWidth: 1.2)
-            )
-            .shadow(color: isOn ? accent.opacity(0.24) : .clear, radius: 12, x: 0, y: 0)
         }
         .buttonStyle(NSV3PressStyle())
         .disabled(appState.kernelExploitRunning)
@@ -758,6 +753,11 @@ struct NSV3PatchCard: View {
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             .contentShape(Rectangle())
             .nsv3Glass(radius: 20)
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(isOn ? accent.opacity(0.72) : Color.clear, lineWidth: 1.2)
+            )
+            .shadow(color: isOn ? accent.opacity(0.24) : .clear, radius: 12, x: 0, y: 0)
         }
         .buttonStyle(NSV3PressStyle())
         .disabled(isDisabled)
