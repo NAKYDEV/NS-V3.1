@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 enum NSV3Tab: Int, CaseIterable, Identifiable {
     case functions
@@ -46,6 +47,15 @@ struct NSV3AmbientBackground: View {
     let accent: Color
     let animated: Bool
     @State private var drift = false
+    @AppStorage("nsv3.background") private var selectedBackground = ""
+
+    private var selectedURL: URL? {
+        guard !selectedBackground.isEmpty,
+              let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
+              let url = NSV3Backgrounds.fileURL(for: info),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -83,6 +93,13 @@ struct NSV3AmbientBackground: View {
                         x: drift ? -proxy.size.width * 0.25 : proxy.size.width * 0.25,
                         y: drift ? proxy.size.height * 0.36 : proxy.size.height * 0.18
                     )
+                if let url = selectedURL {
+                    NSV3GIFBackgroundView(url: url)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .opacity(0.86)
+                    Color.black.opacity(0.42)
+                }
             }
         }
         .ignoresSafeArea()
@@ -91,6 +108,59 @@ struct NSV3AmbientBackground: View {
             animated ? .easeInOut(duration: 9).repeatForever(autoreverses: true) : nil,
             value: drift
         )
+    }
+}
+
+struct NSV3GIFBackgroundView: UIViewRepresentable {
+    let url: URL
+
+    final class Coordinator {
+        var url: URL?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView()
+        view.contentMode = .scaleAspectFill
+        view.clipsToBounds = true
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        if context.coordinator.url != url {
+            context.coordinator.url = url
+            view.image = NSV3GIFLoader.animatedImage(url)
+        }
+    }
+}
+
+enum NSV3GIFLoader {
+    static func animatedImage(_ url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 600,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        var frames: [UIImage] = []
+        var duration = 0.0
+        for index in 0..<count {
+            guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { continue }
+            frames.append(UIImage(cgImage: cgImage))
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
+                ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double)
+                ?? 0.1
+            duration += max(delay, 0.04)
+        }
+        guard !frames.isEmpty else { return nil }
+        return UIImage.animatedImage(with: frames, duration: max(duration, 0.1))
     }
 }
 
@@ -322,12 +392,13 @@ struct NSV3RootView: View {
 struct NSV3TabBar: View {
     @Binding var selection: NSV3Tab
     let accent: Color
+    @Namespace private var bubbleNamespace
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(NSV3Tab.allCases) { tab in
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { selection = tab }
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { selection = tab }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.systemImage)
@@ -348,6 +419,7 @@ struct NSV3TabBar: View {
                                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                                         .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
                                 )
+                                .matchedGeometryEffect(id: "nsv3.tab.bubble", in: bubbleNamespace)
                         }
                     }
                     .contentShape(Rectangle())
@@ -777,9 +849,16 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.animations") private var animations = true
     @AppStorage("nsv3.glass") private var glassLevel = 0.70
+    @AppStorage("nsv3.background") private var selectedBackground = ""
     @State private var showAdvanced = false
     @State private var revealKey = false
     @State private var copiedKey = false
+    @State private var downloadingBackgroundID = ""
+    @State private var backgroundMessage = ""
+    private let backgroundColumns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
 
     var body: some View {
         ScrollView {
@@ -796,6 +875,7 @@ struct NSV3SettingsView: View {
                 colorRow
                 animationsRow
                 glassRow
+                backgroundSection
                 Link(destination: URL(string: "https://discord.gg/nssoftware")!) {
                     HStack(spacing: 10) {
                         NSV3IconBadge(text: "DC", accent: accent)
@@ -968,6 +1048,126 @@ struct NSV3SettingsView: View {
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
         .nsv3Glass(radius: 20)
+    }
+
+    @ViewBuilder
+    private var backgroundSection: some View {
+        sectionLabel("FONDO ANIMADO", trailing: "ZYRON")
+        LazyVGrid(columns: backgroundColumns, spacing: 8) {
+            backgroundTile(
+                label: "Aurora NS",
+                imageName: nil,
+                selected: selectedBackground.isEmpty,
+                downloading: false
+            ) {
+                selectedBackground = ""
+                backgroundMessage = ""
+            }
+            ForEach(NSV3Backgrounds.entries) { background in
+                backgroundTile(
+                    label: background.label,
+                    imageName: "NSV3BG_\(background.id)",
+                    selected: selectedBackground == background.id,
+                    downloading: downloadingBackgroundID == background.id
+                ) {
+                    Task { await applyBackground(background) }
+                }
+            }
+        }
+        if !backgroundMessage.isEmpty {
+            Text(backgroundMessage)
+                .font(.system(size: 10))
+                .foregroundStyle(NSV3Theme.warm)
+                .padding(.horizontal, 3)
+        }
+        Text("Los fondos se descargan desde Zyron al aplicarlos.")
+            .font(.system(size: 10))
+            .foregroundStyle(.white.opacity(0.45))
+            .padding(.horizontal, 3)
+    }
+
+    private func backgroundTile(
+        label: String,
+        imageName: String?,
+        selected: Bool,
+        downloading: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ZStack(alignment: .bottomLeading) {
+                if let imageName {
+                    Image(imageName)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 82)
+                        .clipped()
+                } else {
+                    LinearGradient(
+                        colors: [accent.opacity(0.90), Color(red: 0.20, green: 0.16, blue: 0.46)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 82)
+                }
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.72)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: 82)
+                .allowsHitTesting(false)
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                if downloading {
+                    ProgressView()
+                        .tint(.white)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                } else if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 82)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(selected ? accent : Color.white.opacity(0.14), lineWidth: selected ? 2 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(!downloadingBackgroundID.isEmpty)
+    }
+
+    @MainActor
+    private func applyBackground(_ info: NSV3BackgroundInfo) async {
+        guard downloadingBackgroundID.isEmpty else { return }
+        guard let session = auth.session else {
+            backgroundMessage = "Inicia sesión para descargar fondos."
+            return
+        }
+        downloadingBackgroundID = info.id
+        backgroundMessage = ""
+        defer { downloadingBackgroundID = "" }
+        do {
+            _ = try await NSV3Backgrounds.download(info, session: session)
+            selectedBackground = info.id
+        } catch {
+            backgroundMessage = "No se pudo descargar el fondo: \(error.localizedDescription)"
+        }
     }
 
     private func sectionLabel(_ title: String, trailing: String) -> some View {

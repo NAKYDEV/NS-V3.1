@@ -308,6 +308,62 @@ enum NSV3Patches {
     }
 }
 
+struct NSV3BackgroundInfo: Identifiable {
+    let id: String
+    let label: String
+    let fileId: String
+    let sha256: String
+    let byteCount: Int
+}
+
+enum NSV3Backgrounds {
+    static let entries: [NSV3BackgroundInfo] = [
+        NSV3BackgroundInfo(id: "TreeBanner", label: "Árbol blanco", fileId: "fil_87a8775d", sha256: "bcf854365d936cc92d534f4c0addc3d47cae7f7da54683a25ed73fbc4d992997", byteCount: 585535),
+        NSV3BackgroundInfo(id: "eyesbanner", label: "Mirada", fileId: "fil_ed0485fe", sha256: "21ff902307a383fb85d142d9259409e909ab07f1483e8ed076844d4433a23e39", byteCount: 748774),
+        NSV3BackgroundInfo(id: "cryingbanner", label: "Lágrimas", fileId: "fil_cc120e4e", sha256: "4f90f729d579845d9712b62dac159b1aea07ccf0f06f8a6d1ae14d6541b08fae", byteCount: 1197846),
+        NSV3BackgroundInfo(id: "Banner1", label: "Lluvia oscura", fileId: "fil_1c60609e", sha256: "e5d6288a8888ee1512bbe5167d6e563106715893a76ad952fcf0df19d37b96a0", byteCount: 1459485),
+        NSV3BackgroundInfo(id: "Banner2", label: "Rojo", fileId: "fil_60919ef3", sha256: "6709504b8709ea083bfab59549627675838e0c15f8defaf594dab1a8e15a617c", byteCount: 1031446),
+        NSV3BackgroundInfo(id: "Banner3", label: "Manos oscuras", fileId: "fil_e58603ec", sha256: "3c48ae2bb3dd1fab51ec3534e98227bce15e06c59fb7101f32d71fc2d32b6102", byteCount: 1017372),
+        NSV3BackgroundInfo(id: "Banner4", label: "Flores azules", fileId: "fil_b805cab9", sha256: "83731aa037f781f203351092c97f7415fe8002fe26e7c957063fdbdd22318a92", byteCount: 2748830),
+        NSV3BackgroundInfo(id: "Banner5", label: "Flores rojas", fileId: "fil_1dce4dc3", sha256: "5a0312d57e829404af78c8023cdfbfc96d27a502548be3c9240744b82b9e3427", byteCount: 6750684),
+        NSV3BackgroundInfo(id: "Banner6", label: "Manos blancas", fileId: "fil_b78994e7", sha256: "4cb1a3f46d5d19896c18e0aa636353a278d8d2382e33e79b6b654cc0f726126d", byteCount: 511143),
+        NSV3BackgroundInfo(id: "Banner7", label: "Ojos azules", fileId: "fil_78b7f790", sha256: "6f45e9e4a95c1739220d217a042ed91f791c263d8ab9e2a3daa9a241f75b6243", byteCount: 13911928),
+        NSV3BackgroundInfo(id: "Banner8", label: "Árbol blanco II", fileId: "fil_bf3d4369", sha256: "bcf854365d936cc92d534f4c0addc3d47cae7f7da54683a25ed73fbc4d992997", byteCount: 585535),
+        NSV3BackgroundInfo(id: "Banner9", label: "Lágrimas blancas", fileId: "fil_e3af0e69", sha256: "37b9717e1605f71168e74c7c2414b0a77ce9bc6353c43d4250f1c0cb4f427b9e", byteCount: 1022366)
+    ]
+
+    static func directoryURL() -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("NSV3Backgrounds", isDirectory: true)
+    }
+
+    static func fileURL(for info: NSV3BackgroundInfo) -> URL? {
+        directoryURL()?.appendingPathComponent("\(info.id).gif")
+    }
+
+    static func isAvailable(_ info: NSV3BackgroundInfo) -> Bool {
+        guard let url = fileURL(for: info),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attributes[.size] as? NSNumber else { return false }
+        return size.intValue == info.byteCount
+    }
+
+    @MainActor
+    static func download(_ info: NSV3BackgroundInfo, session: NSV3Session) async throws -> URL {
+        guard let directory = directoryURL(), let target = fileURL(for: info) else {
+            throw NSV3Error(message: "No se pudo preparar la carpeta de fondos.")
+        }
+        if isAvailable(info) { return target }
+        let data = try await NSV3Client.fetchFile(fileId: info.fileId, session: session)
+        guard NSV3Patches.sha256Hex(data) == info.sha256 else {
+            throw NSV3Error(message: "El fondo descargado no pasó la verificación.")
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: target, options: .atomic)
+        return target
+    }
+}
+
 struct NSV3LoginView: View {
     @ObservedObject var auth: NSV3AuthSession
     @AppStorage("nsv3.accent") private var accentIndex = 0
