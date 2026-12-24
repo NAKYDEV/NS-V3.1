@@ -88,26 +88,35 @@ struct NSV3AmbientBackground: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                Circle()
-                    .fill(accent.opacity(0.56))
-                    .frame(width: proxy.size.width * 1.1, height: proxy.size.width * 1.1)
-                    .blur(radius: 65)
+                RadialGradient(
+                    colors: [accent.opacity(0.56), accent.opacity(0.22), accent.opacity(0)],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: proxy.size.width * 0.58
+                )
+                    .frame(width: proxy.size.width * 1.2, height: proxy.size.width * 1.2)
                     .offset(
                         x: drift ? proxy.size.width * 0.30 : -proxy.size.width * 0.35,
                         y: drift ? -proxy.size.height * 0.28 : -proxy.size.height * 0.40
                     )
-                Circle()
-                    .fill(accent.opacity(0.30))
+                RadialGradient(
+                    colors: [accent.opacity(0.30), accent.opacity(0.12), accent.opacity(0)],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: proxy.size.width * 0.50
+                )
                     .frame(width: proxy.size.width * 1.0, height: proxy.size.width * 1.0)
-                    .blur(radius: 70)
                     .offset(
                         x: drift ? -proxy.size.width * 0.30 : proxy.size.width * 0.30,
                         y: drift ? proxy.size.height * 0.20 : -proxy.size.height * 0.20
                     )
-                Circle()
-                    .fill(accent.opacity(0.24))
+                RadialGradient(
+                    colors: [accent.opacity(0.24), accent.opacity(0.10), accent.opacity(0)],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: proxy.size.width * 0.46
+                )
                     .frame(width: proxy.size.width * 0.9, height: proxy.size.width * 0.9)
-                    .blur(radius: 80)
                     .offset(
                         x: drift ? -proxy.size.width * 0.25 : proxy.size.width * 0.25,
                         y: drift ? proxy.size.height * 0.36 : proxy.size.height * 0.18
@@ -130,10 +139,10 @@ struct NSV3ParticleField: View {
     let animated: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animated)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 14.0, paused: !animated)) { context in
             Canvas { graphics, size in
                 let time = context.date.timeIntervalSinceReferenceDate
-                for index in 0..<22 {
+                for index in 0..<12 {
                     let seed = Double(index)
                     let speed = 0.035 + (seed.truncatingRemainder(dividingBy: 5.0) * 0.005)
                     let phaseX = time * speed + seed * 2.7
@@ -155,7 +164,6 @@ struct NSV3ParticleField: View {
             }
         }
         .allowsHitTesting(false)
-        .blendMode(.screen)
         .accessibilityHidden(true)
     }
 }
@@ -530,10 +538,13 @@ struct NSV3RootView: View {
     @EnvironmentObject private var auth: NSV3AuthSession
     @EnvironmentObject private var appState: AppState
     @Environment(\.appLanguage) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
     @StateObject private var syncCenter = NSV3SyncCenter()
+    @State private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var selectedTab: NSV3Tab = .functions
     @State private var showUnlock = false
     @State private var autoUnlockAttempted = false
@@ -544,9 +555,14 @@ struct NSV3RootView: View {
         return false
     }
 
+    private var ambientAnimationsEnabled: Bool {
+        animations && !reduceMotion && !lowPowerMode && scenePhase == .active && selectedTab == .functions
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            NSV3AmbientBackground(accent: accent, animated: animations)
+            NSV3AmbientBackground(accent: accent, animated: ambientAnimationsEnabled)
+                .id(ambientAnimationsEnabled)
             VStack(spacing: 0) {
                 if appState.needsUnlock {
                     unlockNotice
@@ -572,6 +588,7 @@ struct NSV3RootView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
+            lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
             appState.detectSupport()
             patchStore.reload()
             if appState.needsUnlock, !appState.kernelExploitRunning, !autoUnlockAttempted {
@@ -583,6 +600,9 @@ struct NSV3RootView: View {
                     }
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
         .task(id: auth.session?.token) {
             await syncCenter.autoSync(session: auth.session)
@@ -649,12 +669,16 @@ struct NSV3TabBar: View {
     @Binding var selection: NSV3Tab
     let accent: Color
     @Namespace private var bubbleNamespace
+    @State private var bubbleSelection: NSV3Tab = .functions
 
     var body: some View {
         HStack(spacing: 4) {
             ForEach(NSV3Tab.allCases) { tab in
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { selection = tab }
+                    // Only the tab bubble animates. The destination view swaps
+                    // immediately instead of re-animating the whole app.
+                    bubbleSelection = tab
+                    selection = tab
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.systemImage)
@@ -664,11 +688,11 @@ struct NSV3TabBar: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
                     }
-                    .foregroundStyle(selection == tab ? Color.white : Color.white.opacity(0.52))
+                    .foregroundStyle(bubbleSelection == tab ? Color.white : Color.white.opacity(0.52))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
                     .background {
-                        if selection == tab {
+                        if bubbleSelection == tab {
                             RoundedRectangle(cornerRadius: 26, style: .continuous)
                                 .fill(accent.opacity(0.25))
                                 .overlay(
@@ -685,6 +709,11 @@ struct NSV3TabBar: View {
         }
         .padding(5)
         .nsv3Glass(radius: 32)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: bubbleSelection)
+        .onAppear { bubbleSelection = selection }
+        .onChange(of: selection) { newValue in
+            if bubbleSelection != newValue { bubbleSelection = newValue }
+        }
     }
 }
 

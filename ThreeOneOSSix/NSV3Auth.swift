@@ -397,11 +397,12 @@ enum NSV3Backgrounds {
 struct NSV3LoginView: View {
     @ObservedObject var auth: NSV3AuthSession
     @AppStorage("nsv3.accent") private var accentIndex = 0
+    @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
     @State private var key = ""
     @State private var heroFloat = false
 
-    private var accent: Color { NSV3Theme.accent(accentIndex) }
+    private var accent: Color { NSV3Theme.accent(accentIndex, customHex: customAccentHex) }
     private var canSubmit: Bool {
         !auth.isBusy && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
