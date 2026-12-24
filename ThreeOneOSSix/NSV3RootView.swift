@@ -874,7 +874,6 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.animations") private var animations = true
     @AppStorage("nsv3.glass") private var glassLevel = 0.70
     @AppStorage("nsv3.background") private var selectedBackground = ""
-    @State private var showAdvanced = false
     @State private var revealKey = false
     @State private var copiedKey = false
     @State private var downloadingBackgroundID = ""
@@ -942,9 +941,6 @@ struct NSV3SettingsView: View {
             .padding(.bottom, 120)
         }
         .scrollIndicators(.hidden)
-        .fullScreenCover(isPresented: $showAdvanced) {
-            NSV3AdvancedSettingsView(onClose: { showAdvanced = false })
-        }
     }
 
     private var expiryLine: String {
@@ -1294,49 +1290,4 @@ struct NSV3SettingsView: View {
         .nsv3Glass(radius: 21)
     }
 
-    private var advancedRow: some View {
-        Button {
-            showAdvanced = true
-        } label: {
-            HStack(spacing: 10) {
-                NSV3IconBadge(text: "AV", accent: accent)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Ajustes avanzados")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Text("Siri AI, Región y MobileGestalt")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.52))
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.44))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(NSV3PressStyle())
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(minHeight: 55)
-        .nsv3Glass(radius: 21)
-    }
-}
-
-struct NSV3AdvancedSettingsView: View {
-    let onClose: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            GestaltCardsView()
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button(action: onClose) {
-                            Label("Ajustes", systemImage: "chevron.left")
-                        }
-                    }
-                }
-        }
-        .preferredColorScheme(.dark)
-    }
 }
