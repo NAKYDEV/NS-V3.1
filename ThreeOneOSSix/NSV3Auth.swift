@@ -1,0 +1,462 @@
+import Foundation
+import Security
+import SwiftUI
+import CryptoKit
+import UIKit
+
+struct NSV3PatchInfo {
+    let title: String
+    let game: Int
+    let uuid: String
+    let fileId: String
+    let sha256: String
+}
+
+struct NSV3Session: Codable, Equatable {
+    let token: String
+    let hwid: String
+    let licenseExpiry: Date?
+}
+
+private struct NSV3Error: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+@MainActor
+final class NSV3AuthSession: ObservableObject {
+    @Published private(set) var isAuthenticated = false
+    @Published private(set) var isBusy = false
+    @Published var statusMessage = ""
+    @Published var errorMessage: String?
+    private(set) var session: NSV3Session?
+
+    private static let service = "com.nssoftware.nsv3.session.v1"
+    private static let account = "session"
+
+    init() {
+        if let stored = Self.readSession(), Self.isUsable(stored) {
+            session = stored
+            isAuthenticated = true
+        }
+    }
+
+    static func isUsable(_ session: NSV3Session) -> Bool {
+        guard !session.token.isEmpty else { return false }
+        guard let expiry = session.licenseExpiry else { return true }
+        return expiry > Date()
+    }
+
+    func submit(_ rawKey: String) async {
+        guard !isBusy else { return }
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            errorMessage = "Escribe tu licencia NS V3."
+            return
+        }
+        isBusy = true
+        errorMessage = nil
+        statusMessage = "Validando licencia con Zyron..."
+        defer {
+            isBusy = false
+            if !isAuthenticated { statusMessage = "" }
+        }
+        do {
+            let hwid = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
+            let newSession = try await NSV3Client.login(key: key, hwid: hwid)
+            statusMessage = "Descargando parches de NS V3..."
+            let count = await NSV3Patches.sync(newSession)
+            Self.writeSession(newSession)
+            session = newSession
+            statusMessage = "Parches instalados: \(count) de \(NSV3Patches.entries.count)."
+            isAuthenticated = true
+        } catch {
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    func logout() {
+        Self.deleteSession()
+        session = nil
+        isAuthenticated = false
+        errorMessage = nil
+        statusMessage = ""
+    }
+
+    private static func keychainQuery() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+    }
+
+    private static func readSession() -> NSV3Session? {
+        var query = keychainQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(NSV3Session.self, from: data)
+    }
+
+    private static func writeSession(_ session: NSV3Session) {
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        SecItemDelete(keychainQuery() as CFDictionary)
+        var item = keychainQuery()
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(item as CFDictionary, nil)
+    }
+
+    private static func deleteSession() {
+        SecItemDelete(keychainQuery() as CFDictionary)
+    }
+}
+
+private enum NSV3Client {
+    static let appKey = "d31dwhlu82ucmwpajgz37vdgvbd9gc1q"
+    static let baseURL = "https://zyronauth.com"
+    static let publicKeyBase64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAurxamaiK1QrlYkKFjaRGvXYnc2ZS2uMp/JwbrJq8f8hH7xBeVRCk8fRqRL1c2VkjIDZ6MNty6JKsUjay+6q47XNfgcrj23XjCl5zAkOPCZ+61VljHlmVqwyct9N2RaL2cCCPs/EiTvjeH6NM41sNipZsxN5jvUV0EqOUk0ODDaMeXB8l2l7oVZlLzYUKRwB0kWuwnMdgUs5HBaSGJxak651eqMRHmC5aJB3ibcBca4PH/MsfssEtY7BL5pxfEBQ0RzaAzzlaOM5GczMlAf5gFRqouKNtTB5sfna5FjXGAdm2aLakmzSCIVpuZ9GhG31V9SA8AMSj9t41+qZ8DcwdGm3L3Pw6KFEdKCdHcQaefK/6KK2tmAdI9ENktAb5FdGzeHLv+gzMbhnoumpkE3Fzzho4bpMU8GYz4RDHYb3vzogGvCqeP9m7Kguq/jNhbe/7nOPbM7PEBy/6YKd+xtkYqFMk+uOI9QrWpspwZaHgqTIzHXjuK49Xl0ifdRtNMQ9rAgMBAAE="
+
+    static func login(key: String, hwid: String) async throws -> NSV3Session {
+        let initFields: [String: Any] = [
+            "version": "2.0.1", "hwid": hwid, "hwidV2": hwid
+        ]
+        let initResponse = try await post("/api/v1/init", fields: initFields)
+        _ = try verify(initResponse.json, nonce: initResponse.nonce)
+
+        let fields: [String: Any] = [
+            "license": key, "version": "2.0.1", "hwid": hwid, "hwidV2": hwid
+        ]
+        let licenseResponse = try await post("/api/v1/license", fields: fields)
+        let signed = try verify(licenseResponse.json, nonce: licenseResponse.nonce)
+        guard let token = (signed["sessionToken"] as? String)
+                ?? (signed["token"] as? String)
+                ?? (signed["session_token"] as? String),
+              !token.isEmpty else {
+            throw NSV3Error(message: "Zyron no devolvió una sesión válida.")
+        }
+        let expiry = Self.parseDate(signed["expiresAtIso"]) ?? Self.parseDate(signed["expiresAt"])
+        return NSV3Session(token: token, hwid: hwid, licenseExpiry: expiry)
+    }
+
+    static func fetchFile(fileId: String, session: NSV3Session) async throws -> Data {
+        let fields: [String: Any] = [
+            "fileId": fileId,
+            "hwid": session.hwid,
+            "hwidV2": session.hwid,
+            "sessionToken": session.token
+        ]
+        let response = try await post("/api/v1/file", fields: fields)
+        let signed = try verify(response.json, nonce: response.nonce)
+        guard let value = signed["contentB64"] as? String,
+              let data = Data(base64Encoded: value) else {
+            throw NSV3Error(message: "El Cloud Loader no devolvió el archivo.")
+        }
+        return data
+    }
+
+    private static func post(_ path: String, fields: [String: Any]) async throws -> (json: [String: Any], nonce: String) {
+        let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        var body = fields
+        body["requestNonce"] = nonce
+        guard let url = URL(string: baseURL + path) else {
+            throw NSV3Error(message: "URL de Zyron inválida.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(appKey, forHTTPHeaderField: "X-App-Key")
+        request.setValue("3.1", forHTTPHeaderField: "X-Zyron-SDK-Version")
+        request.setValue("NSV3/1.0", forHTTPHeaderField: "User-Agent")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let http = response as? HTTPURLResponse
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSV3Error(message: "Respuesta no válida de Zyron (HTTP \(http?.statusCode ?? 0)).")
+        }
+        if let ok = json["success"] as? Bool, !ok {
+            throw NSV3Error(message: (json["message"] as? String) ?? "Zyron no autorizó la licencia.")
+        }
+        guard let status = http?.statusCode, (200..<300).contains(status) else {
+            throw NSV3Error(message: (json["message"] as? String) ?? "Zyron rechazó la petición (HTTP \(http?.statusCode ?? 0)).")
+        }
+        return (json, nonce)
+    }
+
+    private static func verify(_ json: [String: Any], nonce: String) throws -> [String: Any] {
+        guard let payload = json["asymmetricPayload"] as? String,
+              let signatureText = json["asymmetricSignature"] as? String,
+              let signature = Data(base64Encoded: signatureText),
+              let message = payload.data(using: .utf8),
+              let der = Data(base64Encoded: publicKeyBase64) else {
+            throw NSV3Error(message: "Falta la firma de seguridad de Zyron.")
+        }
+        let attributes: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass: kSecAttrKeyClassPublic
+        ]
+        guard let key = SecKeyCreateWithData(der as CFData, attributes as CFDictionary, nil) else {
+            throw NSV3Error(message: "No se pudo preparar la clave RSA de Zyron.")
+        }
+        let valid = SecKeyVerifySignature(
+            key, .rsaSignatureMessagePKCS1v15SHA256,
+            message as CFData, signature as CFData, nil
+        )
+        guard valid,
+              let signed = try JSONSerialization.jsonObject(with: message) as? [String: Any],
+              (signed["success"] as? Bool) == true,
+              let remoteNonce = signed["requestNonce"] as? String,
+              remoteNonce == nonce else {
+            throw NSV3Error(message: "La respuesta de Zyron no pasó la verificación de seguridad.")
+        }
+        let now = Date().timeIntervalSince1970
+        let timestamp = (signed["timestamp"] as? NSNumber)?.doubleValue ?? now
+        guard abs(timestamp - now) <= 120 else {
+            throw NSV3Error(message: "La respuesta de Zyron está fuera de tiempo.")
+        }
+        return signed
+    }
+
+    private static func parseDate(_ value: Any?) -> Date? {
+        guard let text = value as? String, !text.isEmpty else { return nil }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: text) { return date }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.date(from: text)
+    }
+}
+
+enum NSV3Patches {
+    static let entries: [NSV3PatchInfo] = [
+        NSV3PatchInfo(title: "Drag sin antena", game: 0, uuid: "107E5D27-1230-40F5-AE78-0B0A51EC66C5", fileId: "fil_87f0e6d0", sha256: "3818b4ce06c50d08f31aec4e55e509a8da7ec6766a2f7e2f49467be7b4744486"),
+        NSV3PatchInfo(title: "Cabeza sin antena", game: 0, uuid: "D7C7CCF9-20A0-46A4-897C-BFF859FD5E33", fileId: "fil_66790ab2", sha256: "bd000a29b42ac5c5f055248946733a8d1db22929361678401edbe37577a66903"),
+        NSV3PatchInfo(title: "Cuello sin antena", game: 0, uuid: "B6794D1A-1550-44E8-8BEF-CF38866035DB", fileId: "fil_e7bdb69d", sha256: "7995cad6dbaa79b4294bcb6e3b465701a735c7ae70c772c3dd28b93da7a0f4d2"),
+        NSV3PatchInfo(title: "Pecho sin antena", game: 0, uuid: "9D8A9E05-24AA-419C-BC4A-0254529C38D4", fileId: "fil_56eb30d5", sha256: "7377efe72218491ba2018826ab8c70e09bc6e996456529e1585f84147ea8a018"),
+        NSV3PatchInfo(title: "Bala Magica", game: 0, uuid: "E75308D9-2385-4C8A-BF66-F804BA1029D1", fileId: "fil_4eb86ab2", sha256: "6c0a4ff5720b560c6fe16bfdfb57fee9ad8e428b17420ce060036c3d3aaa629e"),
+        NSV3PatchInfo(title: "Drag con antena", game: 0, uuid: "E28B2356-8CFB-4F49-B5B9-1989FB1A87F1", fileId: "fil_086cb989", sha256: "88957d65a05ded53bd02743ec87f7d51ca09ea297dbb15559e86837eba9c901e"),
+        NSV3PatchInfo(title: "Cabeza con antena", game: 0, uuid: "303A328C-D3DD-480C-90D5-F3FA6EEE6B64", fileId: "fil_5bad0c0c", sha256: "88610afbda6fdfe5c3ca0c1faf7c4edb538ef77b9a0fc0b8fd5a81d2cc2efd99"),
+        NSV3PatchInfo(title: "Cuello V2", game: 0, uuid: "769F654A-05D8-4A1E-8B17-70EC6C69BB4C", fileId: "fil_aa1e5e32", sha256: "195e5dab16035254f9a06b99ab6ef4995a9e2df4dad9d905506545b5bbd3cbf5"),
+        NSV3PatchInfo(title: "Drag sin antena", game: 1, uuid: "7C6F1EF2-32B1-4780-9223-827C7C35E344", fileId: "fil_5ff0f5e7", sha256: "be13100b4a916229fe419eb5db1bf13ad14667d2d498276dc1099b311f2ea3f7"),
+        NSV3PatchInfo(title: "Cabeza sin antena", game: 1, uuid: "C97CFD3B-329E-4A24-8973-9942E22E6658", fileId: "fil_875371e5", sha256: "98547b303429668727310bba8351df51ac85e9e2f26a4dd6d2a20b4e7d088b6c"),
+        NSV3PatchInfo(title: "Cuello sin antena", game: 1, uuid: "0BBF5FB8-E6A0-41D1-9A51-C553A54649A6", fileId: "fil_0c978c1f", sha256: "4274086f55ef274a2c6bc6a9401d5f5c6dde0354eaaf82fde8ecfbeac74b563f"),
+        NSV3PatchInfo(title: "Pecho sin antena", game: 1, uuid: "1E9A374D-5015-4211-A7C8-A2C7C124C517", fileId: "fil_3b1aee44", sha256: "91d13bc29623b5da9268defdde450abc6e7275e3686439c7e9efbe7dd60ed48e"),
+        NSV3PatchInfo(title: "Bala Magica sin antena", game: 1, uuid: "7B984C6C-31CC-4A9B-8BF6-673CA9F5E182", fileId: "fil_16e1f77c", sha256: "c871883f81b8fd4f8623edb3ad85ab0b277121e6bf407aa51766a93a1f928854"),
+        NSV3PatchInfo(title: "Drag con antena", game: 1, uuid: "CD22ED06-CB85-413D-95E7-151E104F5A9A", fileId: "fil_133e1659", sha256: "ccf69f8c0e8883e77c951468bb30d65471f6d4a37306741d83a2fee6d0183661"),
+        NSV3PatchInfo(title: "Cabeza con antena", game: 1, uuid: "BF2A3A72-9C56-4408-8E2C-A1609D733547", fileId: "fil_5753460f", sha256: "859c8d02208f02f1f46df4e56409649e5918e6c1943874514b3d99e434aa0c7f"),
+        NSV3PatchInfo(title: "Pecho con antena", game: 1, uuid: "5207431F-27DE-4872-8010-FB4C1A7C85EF", fileId: "fil_9782f150", sha256: "b900651e5b3245de2d8e2596d02854396e84c6afa696305a224d9ea4984d77c1")
+    ]
+
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    @MainActor
+    static func sync(_ session: NSV3Session) async -> Int {
+        let fm = FileManager.default
+        guard let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return 0 }
+        let dir = base.appendingPathComponent("PatchProjects", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var installed = 0
+        for patch in entries {
+            let target = dir.appendingPathComponent("\(patch.uuid).3105")
+            if let existing = try? Data(contentsOf: target), sha256Hex(existing) == patch.sha256 {
+                installed += 1
+                continue
+            }
+            do {
+                let data = try await NSV3Client.fetchFile(fileId: patch.fileId, session: session)
+                guard sha256Hex(data) == patch.sha256 else { continue }
+                try data.write(to: target, options: .atomic)
+                installed += 1
+            } catch {
+                log("nsv3: patch download failed \(patch.uuid): \(error.localizedDescription)")
+            }
+        }
+        return installed
+    }
+}
+
+struct NSV3LoginView: View {
+    @ObservedObject var auth: NSV3AuthSession
+    @AppStorage("nsv3.accent") private var accentIndex = 0
+    @AppStorage("nsv3.animations") private var animations = true
+    @State private var key = ""
+    @State private var badgeFloat = false
+
+    private var accent: Color { NSV3Theme.accent(accentIndex) }
+    private var canSubmit: Bool {
+        !auth.isBusy && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        ZStack {
+            NSV3AmbientBackground(accent: accent, animated: animations)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    header
+                    loginCard
+                    securityTag
+                    Text("Tus funciones FF Normal y FF MAX,\nen un solo lugar.")
+                        .font(.system(size: 13))
+                        .lineSpacing(3)
+                        .foregroundStyle(.white.opacity(0.52))
+                        .padding(.top, 14)
+                    Spacer(minLength: 24)
+                    Text("NS SOFTWARE  ·  discord.gg/nssoftware")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.42))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 8)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { badgeFloat = true }
+    }
+
+    private var header: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("NS SOFTWARE")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(2.4)
+                    .foregroundStyle(.white.opacity(0.55))
+                Text("NS V3")
+                    .font(.system(size: 52, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("Acceso con licencia")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white.opacity(0.62))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text("NS")
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundStyle(.white)
+                .frame(width: 62, height: 62)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(accent.opacity(0.38))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.55), accent.opacity(0.45)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.5
+                        )
+                )
+                .shadow(color: accent.opacity(0.35), radius: 18, x: 0, y: 8)
+                .offset(y: badgeFloat ? -5 : 2)
+                .animation(
+                    animations ? .easeInOut(duration: 2.6).repeatForever(autoreverses: true) : nil,
+                    value: badgeFloat
+                )
+        }
+    }
+
+    private var loginCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("KEY DE LICENCIA NS V3")
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(1.5)
+                .foregroundStyle(.white.opacity(0.58))
+            TextField("Key de licencia NS V3", text: $key)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .textContentType(.password)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 15)
+                .background(
+                    RoundedRectangle(cornerRadius: 19, style: .continuous)
+                        .fill(Color.black.opacity(0.22))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 19, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.19), lineWidth: 1)
+                )
+            Button {
+                Task { await auth.submit(key) }
+            } label: {
+                Text(auth.isBusy ? "VALIDANDO..." : "INGRESAR")
+                    .font(.system(size: 16, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [accent.opacity(0.95), Color(red: 0.25, green: 0.55, blue: 1.0)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.42), lineWidth: 1)
+                            )
+                            .shadow(color: accent.opacity(0.35), radius: 16, x: 0, y: 9)
+                    )
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(!canSubmit)
+            .opacity(canSubmit ? 1 : 0.55)
+            Text("Protegido por ZyronAuth\nLa licencia se valida contra la API NS IOS V3")
+                .font(.system(size: 10.5))
+                .multilineTextAlignment(.center)
+                .lineSpacing(2)
+                .foregroundStyle(.white.opacity(0.55))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
+            if !auth.statusMessage.isEmpty {
+                Text(auth.statusMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.60))
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+            if let error = auth.errorMessage {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(red: 1.0, green: 0.65, blue: 0.72))
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
+        }
+        .padding(22)
+        .nsv3Glass(radius: 31)
+    }
+
+    private var securityTag: some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(NSV3Theme.mint)
+                .frame(width: 6, height: 6)
+                .shadow(color: NSV3Theme.mint.opacity(0.8), radius: 6)
+            Text("API NS IOS V3 · sesión segura")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.66))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .nsv3Glass(radius: 16)
+    }
+}
