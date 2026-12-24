@@ -1,7 +1,7 @@
 import Foundation
 
 enum DevicePatchService {
-    static func apply(project: PatchProject) throws -> PatchTransactionReceipt {
+    static func apply(project: PatchProject, fast: Bool = false) throws -> PatchTransactionReceipt {
         let bundleIDs = orderedBundleIdentifiers(in: project)
         return try withResolvedContainers(bundleIDs: bundleIDs) { roots in
             try PatchTransaction.apply(
@@ -13,7 +13,11 @@ enum DevicePatchService {
                     }
                     return root
                 },
-                backupCenter: .shared
+                // PatchTransaction already keeps its own verified backup and
+                // journal. The NS V3 fast path skips the second BackupCenter
+                // snapshot, which was copying and hashing the same target
+                // twice during every injection.
+                backupCenter: fast ? nil : .shared
             )
         }
     }

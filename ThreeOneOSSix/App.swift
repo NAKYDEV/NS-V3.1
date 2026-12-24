@@ -116,7 +116,13 @@ struct ThreeOneOSSixApp: App {
                         .zIndex(1)
                     }
                 }
+                if scenePhase != .active {
+                    NSV3PrivacyCover()
+                        .transition(.opacity)
+                        .zIndex(100)
+                }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: scenePhase)
             .displayIdentityAttribution(isPresented: $showAttribution, enabled: nsV3Auth.isAuthenticated && !showOnboarding)
             .sheet(isPresented: $showAttribution) {
                 DisplayAttributionSheet()

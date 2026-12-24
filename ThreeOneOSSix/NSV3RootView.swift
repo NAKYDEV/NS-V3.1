@@ -28,18 +28,46 @@ enum NSV3Tab: Int, CaseIterable, Identifiable {
 
 enum NSV3Theme {
     static let accents: [Color] = [
-        Color(red: 0.64, green: 0.49, blue: 1.00),
-        Color(red: 0.38, green: 0.81, blue: 1.00),
-        Color(red: 0.45, green: 0.91, blue: 0.77),
-        Color(red: 1.00, green: 0.54, blue: 0.79)
+        Color(red: 0.62, green: 0.34, blue: 1.00),
+        Color(red: 0.28, green: 0.82, blue: 1.00),
+        Color(red: 0.98, green: 0.37, blue: 0.63),
+        Color(red: 0.30, green: 0.92, blue: 0.65),
+        Color(red: 0.98, green: 0.72, blue: 0.28)
     ]
 
+    static let accentNames = ["Violeta", "Cian", "Rosa", "Esmeralda", "Dorado"]
     static let mint = Color(red: 0.63, green: 1.00, blue: 0.84)
     static let warm = Color(red: 1.00, green: 0.80, blue: 0.60)
 
-    static func accent(_ index: Int) -> Color {
+    static func accent(_ index: Int, customHex: String = "") -> Color {
+        if let custom = color(hex: customHex) { return custom }
         let clamped = min(max(index, 0), accents.count - 1)
         return accents[clamped]
+    }
+
+    static func color(hex: String) -> Color? {
+        var value = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.hasPrefix("#") { value.removeFirst() }
+        guard value.count == 6, let number = UInt64(value, radix: 16) else { return nil }
+        return Color(
+            red: Double((number >> 16) & 0xFF) / 255.0,
+            green: Double((number >> 8) & 0xFF) / 255.0,
+            blue: Double(number & 0xFF) / 255.0
+        )
+    }
+
+    static func hexString(from color: Color) -> String? {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
+        return String(
+            format: "#%02X%02X%02X",
+            Int(round(min(max(red, 0), 1) * 255)),
+            Int(round(min(max(green, 0), 1) * 255)),
+            Int(round(min(max(blue, 0), 1) * 255))
+        )
     }
 }
 
@@ -61,7 +89,7 @@ struct NSV3AmbientBackground: View {
                     endPoint: .bottomTrailing
                 )
                 Circle()
-                    .fill(accent.opacity(0.44))
+                    .fill(accent.opacity(0.56))
                     .frame(width: proxy.size.width * 1.1, height: proxy.size.width * 1.1)
                     .blur(radius: 65)
                     .offset(
@@ -69,7 +97,7 @@ struct NSV3AmbientBackground: View {
                         y: drift ? -proxy.size.height * 0.28 : -proxy.size.height * 0.40
                     )
                 Circle()
-                    .fill(Color(red: 0.15, green: 0.60, blue: 0.90).opacity(0.38))
+                    .fill(accent.opacity(0.30))
                     .frame(width: proxy.size.width * 1.0, height: proxy.size.width * 1.0)
                     .blur(radius: 70)
                     .offset(
@@ -77,13 +105,15 @@ struct NSV3AmbientBackground: View {
                         y: drift ? proxy.size.height * 0.20 : -proxy.size.height * 0.20
                     )
                 Circle()
-                    .fill(Color(red: 1.0, green: 0.25, blue: 0.55).opacity(0.28))
+                    .fill(accent.opacity(0.24))
                     .frame(width: proxy.size.width * 0.9, height: proxy.size.width * 0.9)
                     .blur(radius: 80)
                     .offset(
                         x: drift ? -proxy.size.width * 0.25 : proxy.size.width * 0.25,
                         y: drift ? proxy.size.height * 0.36 : proxy.size.height * 0.18
                     )
+                NSV3ParticleField(accent: accent, animated: animated)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
         .ignoresSafeArea()
@@ -92,6 +122,148 @@ struct NSV3AmbientBackground: View {
             animated ? .easeInOut(duration: 9).repeatForever(autoreverses: true) : nil,
             value: drift
         )
+    }
+}
+
+struct NSV3ParticleField: View {
+    let accent: Color
+    let animated: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animated)) { context in
+            Canvas { graphics, size in
+                let time = context.date.timeIntervalSinceReferenceDate
+                for index in 0..<22 {
+                    let seed = Double(index)
+                    let speed = 0.035 + (seed.truncatingRemainder(dividingBy: 5) * 0.005)
+                    let x = (0.5 + 0.5 * sin(time * speed + seed * 2.7)) * size.width
+                    let y = (0.5 + 0.5 * cos(time * speed * 0.82 + seed * 1.9)) * size.height
+                    let radius = CGFloat(1.0 + (index % 4) * 0.55)
+                    let glow = 0.10 + 0.14 * abs(sin(time * 0.31 + seed))
+                    let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                    graphics.fill(Path(ellipseIn: rect), with: .color(accent.opacity(glow)))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .blendMode(.screen)
+        .accessibilityHidden(true)
+    }
+}
+
+@MainActor
+final class NSV3SyncCenter: ObservableObject {
+    @Published var online: Bool?
+    @Published var isSyncing = false
+    @Published var installed: Int
+    @Published var lastSyncError: String?
+    let total = NSV3Patches.entries.count
+
+    init() {
+        installed = NSV3Patches.installedCount()
+    }
+
+    var cloudReady: Bool { installed >= total && lastSyncError == nil }
+
+    func autoSync(session: NSV3Session?) async {
+        guard let session else { return }
+        await ping(session: session)
+        guard online == true else {
+            installed = NSV3Patches.installedCount()
+            return
+        }
+        await syncAll(session: session)
+        await ensureBackground(session: session)
+    }
+
+    func retrySync(session: NSV3Session?) async {
+        guard let session else { return }
+        await ping(session: session)
+        guard online == true else { return }
+        await syncAll(session: session)
+        await ensureBackground(session: session)
+    }
+
+    func syncAll(session: NSV3Session?) async {
+        guard let session, !isSyncing else { return }
+        isSyncing = true
+        lastSyncError = nil
+        let count = await NSV3Patches.sync(session)
+        installed = count
+        if count < total {
+            lastSyncError = "Faltan \(total - count) archivos"
+        }
+        isSyncing = false
+    }
+
+    func ping(session: NSV3Session?) async {
+        guard let session else { online = false; return }
+        online = await NSV3Online.ping(session: session)
+    }
+
+    func refreshInstalled() {
+        installed = NSV3Patches.installedCount()
+    }
+
+    private func ensureBackground(session: NSV3Session) async {
+        guard let selected = UserDefaults.standard.string(forKey: "nsv3.background"),
+              let info = NSV3Backgrounds.entries.first(where: { $0.id == selected }) else { return }
+        _ = try? await NSV3Backgrounds.download(info, session: session)
+    }
+}
+
+struct NSV3PrivacyCover: View {
+    @AppStorage("nsv3.accent") private var accentIndex = 0
+    @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
+
+    private var accent: Color { NSV3Theme.accent(accentIndex, customHex: customAccentHex) }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.035, green: 0.035, blue: 0.075),
+                    Color(red: 0.085, green: 0.045, blue: 0.125),
+                    Color(red: 0.02, green: 0.035, blue: 0.075)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(accent.opacity(0.54))
+                .frame(width: 360, height: 360)
+                .blur(radius: 74)
+                .offset(y: -180)
+            Circle()
+                .fill(accent.opacity(0.26))
+                .frame(width: 320, height: 320)
+                .blur(radius: 80)
+                .offset(x: 150, y: 260)
+            VStack(spacing: 20) {
+                Image("NSV3Hero")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 148, height: 148)
+                    .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 34, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+                    )
+                    .shadow(color: accent.opacity(0.62), radius: 34)
+                VStack(spacing: 4) {
+                    Text("NS V3")
+                        .font(.system(size: 34, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("NS SOFTWARE")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(3.4)
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("NS V3")
     }
 }
 
@@ -192,32 +364,48 @@ struct NSV3TopBanner: View {
 
 struct NSV3GlassModifier: ViewModifier {
     @AppStorage("nsv3.glass") private var glassLevel = 0.70
+    @AppStorage("nsv3.accent") private var accentIndex = 0
+    @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     let radius: CGFloat
 
     func body(content: Content) -> some View {
         let amount = min(max(glassLevel, 0.0), 1.0)
+        let accent = NSV3Theme.accent(accentIndex, customHex: customAccentHex)
         return content
             .background {
                 let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
                 ZStack {
                     shape.fill(.ultraThinMaterial)
+                    shape.fill(Color.white.opacity(0.012 + amount * 0.028))
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.08 + amount * 0.16),
-                                Color.white.opacity(0.02 + amount * 0.06)
+                                Color.white.opacity(0.10 + amount * 0.10),
+                                Color.clear,
+                                accent.opacity(amount * 0.045)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     shape.strokeBorder(
-                        Color.white.opacity(0.12 + amount * 0.20),
-                        lineWidth: 1
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.42 + amount * 0.24),
+                                accent.opacity(0.18),
+                                Color.white.opacity(0.10)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.9
                     )
+                    shape.strokeBorder(Color.black.opacity(0.16), lineWidth: 0.5)
+                        .offset(y: 0.5)
                 }
                 .compositingGroup()
-                .shadow(color: Color.black.opacity(0.24), radius: 16, x: 0, y: 9)
+                .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 9)
+                .shadow(color: accent.opacity(0.05 + amount * 0.07), radius: 18, x: 0, y: 0)
             }
     }
 }
@@ -231,8 +419,9 @@ extension View {
 struct NSV3PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.955 : 1)
-            .animation(.spring(response: 0.24, dampingFraction: 0.76), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.952 : 1)
+            .brightness(configuration.isPressed ? 0.06 : 0)
+            .animation(.spring(response: 0.26, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 
@@ -243,10 +432,36 @@ struct NSV3Switch: View {
     var body: some View {
         ZStack(alignment: isOn ? .trailing : .leading) {
             Capsule()
-                .fill(isOn ? tint.opacity(0.88) : Color.white.opacity(0.15))
+                .fill(
+                    LinearGradient(
+                        colors: isOn
+                            ? [tint.opacity(0.98), tint.opacity(0.68)]
+                            : [Color.white.opacity(0.10), Color.white.opacity(0.18)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    Capsule().strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(isOn ? 0.50 : 0.20), Color.white.opacity(0.05)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+                )
+                .shadow(color: isOn ? tint.opacity(0.42) : .clear, radius: isOn ? 7 : 0)
                 .frame(width: 36, height: 21)
             Circle()
-                .fill(Color.white)
+                .fill(
+                    RadialGradient(
+                        colors: [Color.white, Color.white.opacity(0.82)],
+                        center: .topLeading,
+                        startRadius: 0,
+                        endRadius: 12
+                    )
+                )
                 .frame(width: 15, height: 15)
                 .shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1)
                 .padding(3)
@@ -307,12 +522,14 @@ struct NSV3RootView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.appLanguage) private var language
     @AppStorage("nsv3.accent") private var accentIndex = 0
+    @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
+    @StateObject private var syncCenter = NSV3SyncCenter()
     @State private var selectedTab: NSV3Tab = .functions
     @State private var showUnlock = false
     @State private var autoUnlockAttempted = false
 
-    private var accent: Color { NSV3Theme.accent(accentIndex) }
+    private var accent: Color { NSV3Theme.accent(accentIndex, customHex: customAccentHex) }
     private var unlockFailed: Bool {
         if case .failed = appState.exploitStatus { return true }
         return false
@@ -358,6 +575,10 @@ struct NSV3RootView: View {
                 }
             }
         }
+        .task(id: auth.session?.token) {
+            await syncCenter.autoSync(session: auth.session)
+        }
+        .environmentObject(syncCenter)
         .fullScreenCover(isPresented: $showUnlock) {
             NavigationStack {
                 UnlockView()
@@ -409,6 +630,11 @@ struct NSV3RootView: View {
             .padding(.vertical, 9)
             .contentShape(Rectangle())
             .nsv3Glass(radius: 20)
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(isOn ? accent.opacity(0.72) : Color.clear, lineWidth: 1.2)
+            )
+            .shadow(color: isOn ? accent.opacity(0.24) : .clear, radius: 12, x: 0, y: 0)
         }
         .buttonStyle(NSV3PressStyle())
         .disabled(appState.kernelExploitRunning)
@@ -542,12 +768,14 @@ struct NSV3PatchCard: View {
 struct NSV3FunctionsView: View {
     @EnvironmentObject private var patchStore: PatchProjectStore
     @EnvironmentObject private var auth: NSV3AuthSession
+    @EnvironmentObject private var syncCenter: NSV3SyncCenter
     let accent: Color
 
     @State private var game = 0
     @State private var workingID: String?
     @State private var statusMessage = ""
     @State private var activeIDs: Set<UUID> = []
+    @State private var operation: NSV3PatchOperation?
 
     private let columns = [
         GridItem(.flexible(), spacing: 8),
@@ -555,29 +783,109 @@ struct NSV3FunctionsView: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                NSV3TopBanner(accent: accent)
-                    .padding(.horizontal, -4)
-                NSV3Header(
-                    eyebrow: "NS SOFTWARE",
-                    title: "Funciones",
-                    subtitle: "Elige y activa tus parches"
-                )
-                NSV3SegmentedPicker(selection: $game, accent: accent)
-                patchGroup(title: "SIN ANTENA", patches: patches(withAntenna: false))
-                patchGroup(title: "CON ANTENA", patches: patches(withAntenna: true))
-                statusArea
+        ZStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    NSV3TopBanner(accent: accent)
+                        .padding(.horizontal, -4)
+                    statusStrip
+                    NSV3Header(
+                        eyebrow: "NS SOFTWARE",
+                        title: "Funciones",
+                        subtitle: "Elige y activa tus parches"
+                    )
+                    NSV3SegmentedPicker(selection: $game, accent: accent)
+                    patchGroup(title: "SIN ANTENA", patches: patches(withAntenna: false))
+                    patchGroup(title: "CON ANTENA", patches: patches(withAntenna: true))
+                    statusArea
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 120)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 120)
+            .scrollIndicators(.hidden)
+            .disabled(operation != nil)
+
+            if let operation {
+                NSV3PatchOperationOverlay(operation: operation, accent: accent)
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
         }
-        .scrollIndicators(.hidden)
+        .animation(.easeInOut(duration: 0.2), value: operation)
         .onAppear {
             patchStore.reload()
             refreshActive()
         }
+        .onChange(of: syncCenter.installed) { _ in
+            patchStore.reload()
+            refreshActive()
+        }
+    }
+
+    private var onlineLabel: String {
+        switch syncCenter.online {
+        case .some(true): return "Sistema en línea"
+        case .some(false): return "Sistema sin conexión"
+        case .none: return "Comprobando..."
+        }
+    }
+
+    private var cloudLabel: String {
+        if syncCenter.isSyncing { return "Cloud ..." }
+        return syncCenter.cloudReady ? "Cloud OK" : "Cloud OFF"
+    }
+
+    private var statusStrip: some View {
+        HStack(spacing: 8) {
+            statusChip(
+                title: onlineLabel,
+                icon: "dot.radiowaves.left.and.right",
+                active: syncCenter.online == true
+            ) {
+                Task { await syncCenter.ping(session: auth.session) }
+            }
+            statusChip(
+                title: cloudLabel,
+                icon: "cloud",
+                active: syncCenter.cloudReady,
+                busy: syncCenter.isSyncing
+            ) {
+                Task { await syncCenter.retrySync(session: auth.session) }
+            }
+        }
+    }
+
+    private func statusChip(
+        title: String,
+        icon: String,
+        active: Bool,
+        busy: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 9, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if busy {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(0.55)
+                        .frame(width: 10, height: 10)
+                }
+            }
+            .foregroundStyle(.white.opacity(active ? 0.95 : 0.72))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 15)
     }
 
     private var statusArea: some View {
@@ -587,18 +895,20 @@ struct NSV3FunctionsView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.7))
             }
-            Button {
-                Task { await retryDownload() }
-            } label: {
-                Text("Volver a descargar parches")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.68))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+            if syncCenter.installed < NSV3Patches.entries.count || syncCenter.lastSyncError != nil || statusMessage.contains("no está cargado") {
+                Button {
+                    Task { await retryDownload() }
+                } label: {
+                    Label("Volver a descargar parches", systemImage: "arrow.down.circle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(NSV3PressStyle())
+                .nsv3Glass(radius: 16)
+                .disabled(workingID != nil)
             }
-            .buttonStyle(NSV3PressStyle())
-            .nsv3Glass(radius: 16)
-            .disabled(workingID != nil)
         }
         .padding(.top, 4)
     }
@@ -656,31 +966,73 @@ struct NSV3FunctionsView: View {
 
     private func toggle(_ info: NSV3PatchInfo) async {
         guard workingID == nil, let id = patchID(info) else { return }
-        workingID = info.uuid
-        defer { workingID = nil }
         guard let item = patchStore.items.first(where: { $0.id == id }), let project = item.project else {
             statusMessage = "El parche no está cargado. Pulsa “Volver a descargar parches”."
+            syncCenter.refreshInstalled()
             return
         }
+        let currentReceipt = DevicePatchService.latestReceipt(projectID: id)
+        let wasActive = currentReceipt != nil
+        workingID = info.uuid
+        withAnimation(.easeInOut(duration: 0.2)) {
+            operation = NSV3PatchOperation(
+                kind: wasActive ? .restoring : .injecting,
+                title: info.title
+            )
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        await Task.yield()
+        let started = Date()
         do {
-            if let receipt = DevicePatchService.latestReceipt(projectID: id) {
-                try DevicePatchService.restore(receipt: receipt)
-                statusMessage = "\(info.title): desactivado."
+            if wasActive {
+                guard let receipt = currentReceipt else {
+                    throw NSV3PatchActionError.noActiveReceipt
+                }
+                try await Task.detached(priority: .userInitiated) {
+                    try DevicePatchService.restore(receipt: receipt)
+                }.value
+                activeIDs.remove(id)
+                statusMessage = "\(info.title): desactivado en \(elapsed(started))."
             } else {
-                for other in NSV3Patches.entries where other.game == info.game && other.uuid != info.uuid {
-                    if let otherID = patchID(other),
-                       let receipt = DevicePatchService.latestReceipt(projectID: otherID) {
+                let previous = NSV3Patches.entries.filter { other in
+                    guard other.game == info.game, other.uuid != info.uuid,
+                          let otherID = UUID(uuidString: other.uuid) else { return false }
+                    return activeIDs.contains(otherID)
+                }
+                try await Task.detached(priority: .userInitiated) {
+                    for other in previous {
+                        guard let otherID = UUID(uuidString: other.uuid),
+                              let receipt = DevicePatchService.latestReceipt(projectID: otherID) else { continue }
                         try DevicePatchService.restore(receipt: receipt)
                     }
+                    // Skip BackupCenter's duplicate snapshot here: PatchTransaction
+                    // already keeps a verified backup and journal for this write.
+                    _ = try DevicePatchService.apply(project: project, fast: true)
+                }.value
+                for other in previous {
+                    if let otherID = UUID(uuidString: other.uuid) {
+                        activeIDs.remove(otherID)
+                    }
                 }
-                _ = try DevicePatchService.apply(project: project)
-                statusMessage = "\(info.title): activado."
+                activeIDs.insert(id)
+                statusMessage = "\(info.title): activado en \(elapsed(started))."
             }
             patchStore.reload()
-            refreshActive()
+            syncCenter.refreshInstalled()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            try? await Task.sleep(nanoseconds: 140_000_000)
         } catch {
             statusMessage = "No se pudo cambiar el parche: \(error.localizedDescription)"
+            patchStore.reload()
+            refreshActive()
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
+        withAnimation(.easeInOut(duration: 0.22)) { operation = nil }
+        workingID = nil
+    }
+
+    private func elapsed(_ start: Date) -> String {
+        String(format: "%.1f s", Date().timeIntervalSince(start))
     }
 
     @MainActor
@@ -689,10 +1041,104 @@ struct NSV3FunctionsView: View {
         workingID = "download"
         defer { workingID = nil }
         statusMessage = "Descargando parches de NS V3..."
-        let count = await NSV3Patches.sync(session)
+        await syncCenter.retrySync(session: session)
         patchStore.reload()
         refreshActive()
-        statusMessage = "Parches disponibles: \(count) de \(NSV3Patches.entries.count)."
+        if syncCenter.installed < NSV3Patches.entries.count {
+            statusMessage = "No se descargaron todos los archivos. Pulsa de nuevo para reintentar."
+        } else {
+            statusMessage = "Archivos actualizados: \(syncCenter.installed) de \(NSV3Patches.entries.count)."
+        }
+    }
+}
+
+enum NSV3PatchActionError: LocalizedError {
+    case noActiveReceipt
+
+    var errorDescription: String? {
+        switch self {
+        case .noActiveReceipt: return "No se encontró el respaldo del parche activo."
+        }
+    }
+}
+
+enum NSV3PatchOperationKind: Equatable {
+    case injecting
+    case restoring
+}
+
+struct NSV3PatchOperation: Equatable {
+    let kind: NSV3PatchOperationKind
+    let title: String
+}
+
+struct NSV3PatchOperationOverlay: View {
+    let operation: NSV3PatchOperation
+    let accent: Color
+    @State private var spin = false
+    @State private var pulse = false
+
+    private var isInjecting: Bool { operation.kind == .injecting }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.50)
+                .ignoresSafeArea()
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(accent.opacity(0.16))
+                        .frame(width: 150, height: 150)
+                        .blur(radius: 24)
+                    Circle()
+                        .stroke(accent.opacity(0.22), lineWidth: 14)
+                        .frame(width: 112, height: 112)
+                    Circle()
+                        .trim(from: 0.02, to: 0.34)
+                        .stroke(
+                            AngularGradient(
+                                colors: [accent, Color.white, accent.opacity(0.25)],
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                        )
+                        .frame(width: 112, height: 112)
+                        .rotationEffect(.degrees(spin ? 360 : 0))
+                    Circle()
+                        .trim(from: 0.52, to: 0.72)
+                        .stroke(accent.opacity(0.55), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .frame(width: 138, height: 138)
+                        .rotationEffect(.degrees(spin ? -360 : 0))
+                    Image(systemName: isInjecting ? "bolt.fill" : "arrow.uturn.backward")
+                        .font(.system(size: 28, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: accent.opacity(0.8), radius: 12)
+                        .scaleEffect(pulse ? 1.07 : 0.91)
+                }
+                VStack(spacing: 5) {
+                    Text(isInjecting ? "Inyectando" : "Desinyectando")
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text(operation.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent.opacity(0.95))
+                        .multilineTextAlignment(.center)
+                    Text(isInjecting ? "Aplicando el parche..." : "Restaurando los archivos originales...")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 15)
+                .nsv3Glass(radius: 24)
+            }
+            .padding(.horizontal, 26)
+        }
+        .onAppear {
+            withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) { spin = true }
+            withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { pulse = true }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(isInjecting ? "Inyectando \(operation.title)" : "Desinyectando \(operation.title)")
     }
 }
 
@@ -871,11 +1317,13 @@ struct NSV3SettingsView: View {
     let accent: Color
     @EnvironmentObject private var auth: NSV3AuthSession
     @AppStorage("nsv3.accent") private var accentIndex = 0
+    @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
     @AppStorage("nsv3.glass") private var glassLevel = 0.70
     @AppStorage("nsv3.background") private var selectedBackground = ""
     @State private var revealKey = false
     @State private var copiedKey = false
+    @State private var showColorPicker = false
     @State private var downloadingBackgroundID = ""
     @State private var backgroundMessage = ""
     private let backgroundColumns = [
@@ -893,6 +1341,7 @@ struct NSV3SettingsView: View {
                 )
                 licenseCard
                 keyCard
+                deviceCard
                 creditsCard
                 sectionLabel("APARIENCIA · LIQUID GLASS", trailing: "ESTILO")
                 colorRow
@@ -941,6 +1390,35 @@ struct NSV3SettingsView: View {
             .padding(.bottom, 120)
         }
         .scrollIndicators(.hidden)
+        .sheet(isPresented: $showColorPicker) {
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 16) {
+                    ColorPicker(
+                        "Color de interfaz",
+                        selection: customColorBinding,
+                        supportsOpacity: false
+                    )
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(18)
+                    .nsv3Glass(radius: 22)
+                    Text("El color se aplica al instante en botones, cristal y fondo.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
+                    Spacer()
+                }
+                .padding(20)
+                .navigationTitle("Color personalizado")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Listo") { showColorPicker = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+            .preferredColorScheme(.dark)
+        }
     }
 
     private var expiryLine: String {
@@ -951,6 +1429,29 @@ struct NSV3SettingsView: View {
         formatter.locale = Locale(identifier: "es_ES")
         formatter.dateFormat = "d MMM yyyy"
         return "Vence el \(formatter.string(from: expiry)) · NS IOS V3"
+    }
+
+    private var remainingLine: String {
+        guard let expiry = auth.session?.licenseExpiry else { return "Sin vencimiento" }
+        let seconds = max(0, Int(expiry.timeIntervalSinceNow))
+        if seconds == 0 { return "Vencida" }
+        let days = seconds / 86_400
+        let hours = (seconds % 86_400) / 3_600
+        let minutes = (seconds % 3_600) / 60
+        if days > 0 { return "\(days) d \(hours) h" }
+        if hours > 0 { return "\(hours) h \(minutes) min" }
+        return "\(max(1, minutes)) min"
+    }
+
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: { NSV3Theme.accent(accentIndex, customHex: customAccentHex) },
+            set: { newColor in
+                if let hex = NSV3Theme.hexString(from: newColor) {
+                    customAccentHex = hex
+                }
+            }
+        )
     }
 
     private var licenseCard: some View {
@@ -974,6 +1475,9 @@ struct NSV3SettingsView: View {
                 Text(expiryLine)
                     .font(.system(size: 10))
                     .foregroundStyle(.white.opacity(0.55))
+                Text("Tiempo restante: \(remainingLine)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
             }
             Spacer(minLength: 4)
             Text("Activa")
@@ -1034,6 +1538,29 @@ struct NSV3SettingsView: View {
             .buttonStyle(.plain)
             .disabled(auth.rememberedKey.isEmpty)
             .accessibilityLabel("Copiar key")
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .frame(minHeight: 55)
+        .nsv3Glass(radius: 21)
+    }
+
+    private var deviceCard: some View {
+        HStack(spacing: 10) {
+            NSV3IconBadge(text: "DE", accent: accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("DISPOSITIVO")
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(.white.opacity(0.50))
+                Text("\(UIDevice.current.model) · iOS \(AppInfo.osVersion)")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("Compatibilidad verificada en la pestaña Compatibilidad")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.50))
+            }
+            Spacer(minLength: 4)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
@@ -1210,10 +1737,10 @@ struct NSV3SettingsView: View {
         HStack(spacing: 10) {
             NSV3IconBadge(text: "CO", accent: accent)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Color de acento")
+                Text("Color de interfaz")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white)
-                Text("Elige el color de la interfaz")
+                Text("5 paletas o tu propio color")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.white.opacity(0.52))
             }
@@ -1222,18 +1749,48 @@ struct NSV3SettingsView: View {
                 ForEach(NSV3Theme.accents.indices, id: \.self) { index in
                     Button {
                         accentIndex = index
+                        customAccentHex = ""
                     } label: {
                         Circle()
                             .fill(NSV3Theme.accents[index])
-                            .frame(width: 19, height: 19)
+                            .frame(width: 18, height: 18)
                             .overlay(
-                                Circle().strokeBorder(Color.white, lineWidth: accentIndex == index ? 2 : 0)
+                                Circle().strokeBorder(
+                                    Color.white,
+                                    lineWidth: customAccentHex.isEmpty && accentIndex == index ? 2 : 0
+                                )
                             )
                             .padding(2)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(NSV3Theme.accentNames[index])
                 }
+                Button {
+                    showColorPicker = true
+                } label: {
+                    Circle()
+                        .fill(
+                            AngularGradient(
+                                colors: [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .red],
+                                center: .center
+                            )
+                        )
+                        .frame(width: 18, height: 18)
+                        .overlay(
+                            Image(systemName: "plus")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.5), radius: 1)
+                        )
+                        .overlay(
+                            Circle().strokeBorder(Color.white, lineWidth: customAccentHex.isEmpty ? 0 : 2)
+                        )
+                        .padding(2)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Color personalizado")
             }
         }
         .padding(.horizontal, 11)

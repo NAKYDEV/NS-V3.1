@@ -182,6 +182,19 @@ private enum NSV3Client {
         return data
     }
 
+    static func onlineCheck(session: NSV3Session) async -> Bool {
+        do {
+            let fields: [String: Any] = [
+                "version": "2.0.1", "hwid": session.hwid, "hwidV2": session.hwid
+            ]
+            let response = try await post("/api/v1/init", fields: fields)
+            _ = try verify(response.json, nonce: response.nonce)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     private static func post(_ path: String, fields: [String: Any]) async throws -> (json: [String: Any], nonce: String) {
         let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         var body = fields
@@ -282,6 +295,17 @@ enum NSV3Patches {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func installedCount() -> Int {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return 0 }
+        let directory = base.appendingPathComponent("PatchProjects", isDirectory: true)
+        return entries.reduce(into: 0) { count, patch in
+            let file = directory.appendingPathComponent("\(patch.uuid).3105")
+            if let data = try? Data(contentsOf: file), sha256Hex(data) == patch.sha256 {
+                count += 1
+            }
+        }
+    }
+
     @MainActor
     static func sync(_ session: NSV3Session) async -> Int {
         let fm = FileManager.default
@@ -305,6 +329,12 @@ enum NSV3Patches {
             }
         }
         return installed
+    }
+}
+
+enum NSV3Online {
+    static func ping(session: NSV3Session) async -> Bool {
+        await NSV3Client.onlineCheck(session: session)
     }
 }
 
