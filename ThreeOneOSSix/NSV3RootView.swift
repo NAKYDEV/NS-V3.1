@@ -322,9 +322,6 @@ struct NSV3RootView: View {
         ZStack(alignment: .bottom) {
             NSV3AmbientBackground(accent: accent, animated: animations)
             VStack(spacing: 0) {
-                NSV3TopBanner(accent: accent)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
                 if appState.needsUnlock {
                     unlockNotice
                         .padding(.horizontal, 20)
@@ -560,6 +557,8 @@ struct NSV3FunctionsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                NSV3TopBanner(accent: accent)
+                    .padding(.horizontal, -4)
                 NSV3Header(
                     eyebrow: "NS SOFTWARE",
                     title: "Funciones",
@@ -568,10 +567,6 @@ struct NSV3FunctionsView: View {
                 NSV3SegmentedPicker(selection: $game, accent: accent)
                 patchGroup(title: "SIN ANTENA", patches: patches(withAntenna: false))
                 patchGroup(title: "CON ANTENA", patches: patches(withAntenna: true))
-                Text("Cierra Free Fire antes de activar un parche.\nVuelve a abrirlo después de activarlo.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.58))
-                    .padding(.horizontal, 2)
                 statusArea
             }
             .padding(.horizontal, 20)
@@ -679,7 +674,7 @@ struct NSV3FunctionsView: View {
                     }
                 }
                 _ = try DevicePatchService.apply(project: project)
-                statusMessage = "\(info.title): activado. Abre el juego de nuevo."
+                statusMessage = "\(info.title): activado."
             }
             patchStore.reload()
             refreshActive()
