@@ -214,23 +214,36 @@ struct NSV3RootView: View {
     @AppStorage("nsv3.animations") private var animations = true
     @State private var selectedTab: NSV3Tab = .functions
     @State private var showUnlock = false
+    @State private var autoUnlockAttempted = false
 
     private var accent: Color { NSV3Theme.accent(accentIndex) }
+    private var unlockFailed: Bool {
+        if case .failed = appState.exploitStatus { return true }
+        return false
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             NSV3AmbientBackground(accent: accent, animated: animations)
-            Group {
-                switch selectedTab {
-                case .functions:
-                    NSV3FunctionsView(accent: accent)
-                case .compatibility:
-                    NSV3CompatibilityView(accent: accent)
-                case .settings:
-                    NSV3SettingsView(accent: accent)
+            VStack(spacing: 0) {
+                if appState.needsUnlock {
+                    unlockNotice
+                        .padding(.horizontal, 20)
+                        .padding(.top, 4)
+                        .padding(.bottom, 4)
                 }
+                Group {
+                    switch selectedTab {
+                    case .functions:
+                        NSV3FunctionsView(accent: accent)
+                    case .compatibility:
+                        NSV3CompatibilityView(accent: accent)
+                    case .settings:
+                        NSV3SettingsView(accent: accent)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             NSV3TabBar(selection: $selectedTab, accent: accent)
                 .padding(.horizontal, 22)
                 .padding(.bottom, 4)
@@ -239,13 +252,14 @@ struct NSV3RootView: View {
         .onAppear {
             appState.detectSupport()
             patchStore.reload()
-        }
-        .overlay(alignment: .top) {
-            if appState.needsUnlock {
-                UnlockBanner()
-                    .onTapGesture { showUnlock = true }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
+            if appState.needsUnlock, !appState.kernelExploitRunning, !autoUnlockAttempted {
+                autoUnlockAttempted = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    if appState.needsUnlock, !appState.kernelExploitRunning,
+                       case .notStarted = appState.exploitStatus {
+                        appState.runKernelExploitIfNeeded()
+                    }
+                }
             }
         }
         .fullScreenCover(isPresented: $showUnlock) {
@@ -260,6 +274,48 @@ struct NSV3RootView: View {
             .environmentObject(appState)
             .environment(\.appLanguage, language)
         }
+    }
+
+    private var unlockNotice: some View {
+        Button {
+            if !appState.kernelExploitRunning { showUnlock = true }
+        } label: {
+            HStack(spacing: 10) {
+                if appState.kernelExploitRunning {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(0.8)
+                } else {
+                    Image(systemName: "lock.open")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appState.kernelExploitRunning
+                         ? "Preparando acceso..."
+                         : (unlockFailed ? "No se pudo preparar el acceso" : "Acceso pendiente"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(appState.kernelExploitRunning
+                         ? "No cierres la aplicación."
+                         : (unlockFailed ? "Toca para ver el registro y reintentar" : "Toca para ejecutar el desbloqueo"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                Spacer(minLength: 4)
+                if !appState.kernelExploitRunning {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.44))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+            .nsv3Glass(radius: 20)
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(appState.kernelExploitRunning)
     }
 }
 
@@ -722,6 +778,8 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.animations") private var animations = true
     @AppStorage("nsv3.glass") private var glassLevel = 0.70
     @State private var showAdvanced = false
+    @State private var revealKey = false
+    @State private var copiedKey = false
 
     var body: some View {
         ScrollView {
@@ -732,13 +790,35 @@ struct NSV3SettingsView: View {
                     subtitle: "Cuenta, apariencia y sistema"
                 )
                 licenseCard
+                keyCard
                 creditsCard
                 sectionLabel("APARIENCIA · LIQUID GLASS", trailing: "ESTILO")
                 colorRow
                 animationsRow
                 glassRow
-                sectionLabel("SISTEMA", trailing: "3106")
-                advancedRow
+                Link(destination: URL(string: "https://discord.gg/nssoftware")!) {
+                    HStack(spacing: 10) {
+                        NSV3IconBadge(text: "DC", accent: accent)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Comunidad oficial")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text("discord.gg/nssoftware")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.white.opacity(0.52))
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.44))
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
+                    .frame(minHeight: 55)
+                    .contentShape(Rectangle())
+                    .nsv3Glass(radius: 21)
+                }
+                .buttonStyle(.plain)
                 Button {
                     auth.logout()
                 } label: {
@@ -806,6 +886,59 @@ struct NSV3SettingsView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .nsv3Glass(radius: 25)
+    }
+
+    private var keyCard: some View {
+        HStack(spacing: 10) {
+            NSV3IconBadge(text: "KEY", accent: accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("KEY GUARDADA")
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(.white.opacity(0.50))
+                Text(auth.rememberedKey.isEmpty ? "No guardada" : (revealKey ? auth.rememberedKey : "••••••••••••"))
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                if copiedKey {
+                    Text("Key copiada")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(NSV3Theme.mint)
+                }
+            }
+            Spacer(minLength: 4)
+            Button {
+                revealKey.toggle()
+            } label: {
+                Image(systemName: revealKey ? "eye.slash" : "eye")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .frame(width: 30, height: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(revealKey ? "Ocultar key" : "Mostrar key")
+            Button {
+                guard !auth.rememberedKey.isEmpty else { return }
+                UIPasteboard.general.string = auth.rememberedKey
+                copiedKey = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    copiedKey = false
+                }
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .disabled(auth.rememberedKey.isEmpty)
+            .accessibilityLabel("Copiar key")
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .frame(minHeight: 55)
+        .nsv3Glass(radius: 21)
     }
 
     private var creditsCard: some View {

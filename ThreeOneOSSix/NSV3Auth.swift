@@ -29,12 +29,15 @@ final class NSV3AuthSession: ObservableObject {
     @Published private(set) var isBusy = false
     @Published var statusMessage = ""
     @Published var errorMessage: String?
+    @Published private(set) var rememberedKey = ""
     private(set) var session: NSV3Session?
 
     private static let service = "com.nssoftware.nsv3.session.v1"
-    private static let account = "session"
+    private static let sessionAccount = "session"
+    private static let rememberedKeyAccount = "remembered-license-key-v1"
 
     init() {
+        rememberedKey = Self.readRememberedKey() ?? ""
         if let stored = Self.readSession(), Self.isUsable(stored) {
             session = stored
             isAuthenticated = true
@@ -64,7 +67,9 @@ final class NSV3AuthSession: ObservableObject {
         do {
             let hwid = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
             let newSession = try await NSV3Client.login(key: key, hwid: hwid)
-            statusMessage = "Descargando parches de NS V3..."
+            Self.writeRememberedKey(key)
+            rememberedKey = key
+            statusMessage = "Descargando archivos de NS V3..."
             let count = await NSV3Patches.sync(newSession)
             Self.writeSession(newSession)
             session = newSession
@@ -83,7 +88,7 @@ final class NSV3AuthSession: ObservableObject {
         statusMessage = ""
     }
 
-    private static func keychainQuery() -> [String: Any] {
+    private static func keychainQuery(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -92,7 +97,7 @@ final class NSV3AuthSession: ObservableObject {
     }
 
     private static func readSession() -> NSV3Session? {
-        var query = keychainQuery()
+        var query = keychainQuery(account: sessionAccount)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
@@ -103,15 +108,34 @@ final class NSV3AuthSession: ObservableObject {
 
     private static func writeSession(_ session: NSV3Session) {
         guard let data = try? JSONEncoder().encode(session) else { return }
-        SecItemDelete(keychainQuery() as CFDictionary)
-        var item = keychainQuery()
+        SecItemDelete(keychainQuery(account: sessionAccount) as CFDictionary)
+        var item = keychainQuery(account: sessionAccount)
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(item as CFDictionary, nil)
     }
 
     private static func deleteSession() {
-        SecItemDelete(keychainQuery() as CFDictionary)
+        SecItemDelete(keychainQuery(account: sessionAccount) as CFDictionary)
+    }
+
+    private static func readRememberedKey() -> String? {
+        var query = keychainQuery(account: rememberedKeyAccount)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func writeRememberedKey(_ key: String) {
+        let data = Data(key.utf8)
+        SecItemDelete(keychainQuery(account: rememberedKeyAccount) as CFDictionary)
+        var item = keychainQuery(account: rememberedKeyAccount)
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(item as CFDictionary, nil)
     }
 }
 
@@ -289,7 +313,7 @@ struct NSV3LoginView: View {
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.animations") private var animations = true
     @State private var key = ""
-    @State private var badgeFloat = false
+    @State private var heroFloat = false
 
     private var accent: Color { NSV3Theme.accent(accentIndex) }
     private var canSubmit: Bool {
@@ -300,163 +324,253 @@ struct NSV3LoginView: View {
         ZStack {
             NSV3AmbientBackground(accent: accent, animated: animations)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    header
+                VStack(spacing: 18) {
+                    hero
+                    VStack(spacing: 5) {
+                        Text("NS SOFTWARE")
+                            .font(.system(size: 10, weight: .semibold))
+                            .tracking(2.4)
+                            .foregroundStyle(.white.opacity(0.55))
+                        Text("Acceso con licencia")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                    }
                     loginCard
-                    securityTag
-                    Text("Tus funciones FF Normal y FF MAX,\nen un solo lugar.")
-                        .font(.system(size: 13))
-                        .lineSpacing(3)
-                        .foregroundStyle(.white.opacity(0.52))
-                        .padding(.top, 14)
-                    Spacer(minLength: 24)
                     Text("NS SOFTWARE  ·  discord.gg/nssoftware")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.42))
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 8)
+                        .padding(.top, 10)
                 }
                 .padding(.horizontal, 24)
-                .padding(.top, 20)
+                .padding(.top, 18)
                 .padding(.bottom, 24)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
+            if auth.isBusy {
+                NSV3LoadingOverlay(message: auth.statusMessage, accent: accent)
+            }
         }
         .preferredColorScheme(.dark)
-        .onAppear { badgeFloat = true }
+        .onAppear {
+            heroFloat = true
+            if key.isEmpty { key = auth.rememberedKey }
+        }
     }
 
-    private var header: some View {
-        ZStack(alignment: .topTrailing) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("NS SOFTWARE")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(2.4)
-                    .foregroundStyle(.white.opacity(0.55))
-                Text("NS V3")
-                    .font(.system(size: 52, weight: .bold))
-                    .foregroundStyle(.white)
-                Text("Acceso con licencia")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white.opacity(0.62))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text("NS")
-                .font(.system(size: 20, weight: .heavy))
-                .foregroundStyle(.white)
-                .frame(width: 62, height: 62)
-                .background(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(accent.opacity(0.38))
+    private var hero: some View {
+        ZStack {
+            Circle()
+                .stroke(
+                    AngularGradient(
+                        colors: [accent, accent.opacity(0.15), Color.white.opacity(0.45), accent],
+                        center: .center
+                    ),
+                    lineWidth: 1.5
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.55), accent.opacity(0.45)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1.5
-                        )
-                )
-                .shadow(color: accent.opacity(0.35), radius: 18, x: 0, y: 8)
-                .offset(y: badgeFloat ? -5 : 2)
+                .frame(width: 223, height: 223)
+                .rotationEffect(.degrees(heroFloat ? 360 : 0))
+                .opacity(0.58)
                 .animation(
-                    animations ? .easeInOut(duration: 2.6).repeatForever(autoreverses: true) : nil,
-                    value: badgeFloat
+                    animations ? .linear(duration: 18).repeatForever(autoreverses: false) : nil,
+                    value: heroFloat
+                )
+            Circle()
+                .fill(accent.opacity(0.32))
+                .frame(width: 180, height: 180)
+                .blur(radius: 34)
+            Image("NSV3Hero")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 164, height: 164)
+                .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 38, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.44), lineWidth: 1)
+                )
+                .shadow(color: accent.opacity(0.40), radius: 24, x: 0, y: 13)
+                .offset(y: heroFloat ? -4 : 4)
+                .animation(
+                    animations ? .easeInOut(duration: 2.9).repeatForever(autoreverses: true) : nil,
+                    value: heroFloat
                 )
         }
+        .frame(height: 232)
+        .accessibilityLabel("NS V3")
     }
 
     private var loginCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("KEY DE LICENCIA NS V3")
+        VStack(alignment: .leading, spacing: 11) {
+            Text("LICENCIA NS V3")
                 .font(.system(size: 9, weight: .semibold))
                 .tracking(1.5)
                 .foregroundStyle(.white.opacity(0.58))
-            TextField("Key de licencia NS V3", text: $key)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-                .textContentType(.password)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 15)
-                .background(
-                    RoundedRectangle(cornerRadius: 19, style: .continuous)
-                        .fill(Color.black.opacity(0.22))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 19, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.19), lineWidth: 1)
-                )
+            ZStack(alignment: .trailing) {
+                TextField("Pega tu key", text: $key)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
+                    .textContentType(.password)
+                    .submitLabel(.go)
+                    .onSubmit { if canSubmit { Task { await auth.submit(key) } } }
+                    .foregroundStyle(.white)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 82)
+                    .frame(height: 54)
+                    .background(
+                        RoundedRectangle(cornerRadius: 19, style: .continuous)
+                            .fill(Color.black.opacity(0.22))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 19, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.19), lineWidth: 1)
+                    )
+                Button {
+                    if let pasted = UIPasteboard.general.string {
+                        let cleaned = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty { key = cleaned }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("PEGAR")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.5)
+                    }
+                    .foregroundStyle(.white.opacity(0.90))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .padding(.trailing, 10)
+                .accessibilityLabel("Pegar key")
+            }
             Button {
                 Task { await auth.submit(key) }
             } label: {
-                Text(auth.isBusy ? "VALIDANDO..." : "INGRESAR")
-                    .font(.system(size: 16, weight: .bold))
-                    .tracking(1.5)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [accent.opacity(0.95), Color(red: 0.25, green: 0.55, blue: 1.0)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
+                HStack(spacing: 8) {
+                    if auth.isBusy {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(0.8)
+                    }
+                    Text(auth.isBusy ? "VERIFICANDO..." : "INGRESAR")
+                        .font(.system(size: 16, weight: .bold))
+                        .tracking(1.5)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [accent.opacity(0.95), Color(red: 0.25, green: 0.55, blue: 1.0)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
                             )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.42), lineWidth: 1)
-                            )
-                            .shadow(color: accent.opacity(0.35), radius: 16, x: 0, y: 9)
-                    )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.42), lineWidth: 1)
+                        )
+                        .shadow(color: accent.opacity(0.35), radius: 16, x: 0, y: 9)
+                )
             }
             .buttonStyle(NSV3PressStyle())
             .disabled(!canSubmit)
             .opacity(canSubmit ? 1 : 0.55)
-            Text("Protegido por ZyronAuth\nLa licencia se valida contra la API NS IOS V3")
-                .font(.system(size: 10.5))
-                .multilineTextAlignment(.center)
-                .lineSpacing(2)
-                .foregroundStyle(.white.opacity(0.55))
-                .frame(maxWidth: .infinity)
-                .padding(.top, 8)
-            if !auth.statusMessage.isEmpty {
-                Text(auth.statusMessage)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.60))
-                    .frame(maxWidth: .infinity, alignment: .center)
+            if !auth.rememberedKey.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11))
+                    Text("Key guardada en este dispositivo")
+                        .font(.system(size: 10.5))
+                }
+                .foregroundStyle(.white.opacity(0.50))
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             if let error = auth.errorMessage {
                 Text(error)
                     .font(.system(size: 11))
                     .foregroundStyle(Color(red: 1.0, green: 0.65, blue: 0.72))
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .multilineTextAlignment(.center)
             }
         }
         .padding(22)
         .nsv3Glass(radius: 31)
     }
+}
 
-    private var securityTag: some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(NSV3Theme.mint)
-                .frame(width: 6, height: 6)
-                .shadow(color: NSV3Theme.mint.opacity(0.8), radius: 6)
-            Text("API NS IOS V3 · sesión segura")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(0.66))
+struct NSV3LoadingOverlay: View {
+    let message: String
+    let accent: Color
+    @State private var spinning = false
+
+    private var title: String {
+        if message.localizedCaseInsensitiveContains("descargando") {
+            return "Descargando archivos..."
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .nsv3Glass(radius: 16)
+        return "Verificando licencia..."
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.46).ignoresSafeArea()
+            VStack(spacing: 15) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.12), lineWidth: 4)
+                        .frame(width: 66, height: 66)
+                    Circle()
+                        .trim(from: 0, to: 0.68)
+                        .stroke(
+                            AngularGradient(
+                                colors: [accent, accent.opacity(0.84), Color.white.opacity(0.95), accent],
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                        )
+                        .frame(width: 66, height: 66)
+                        .rotationEffect(.degrees(spinning ? 360 : 0))
+                    Image("NSV3Hero")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 38, height: 38)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("Conectando con NS SOFTWARE")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.55))
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { index in
+                        Circle()
+                            .fill(accent.opacity(spinning ? 0.9 : 0.28))
+                            .frame(width: 5, height: 5)
+                            .animation(
+                                .easeInOut(duration: 0.7)
+                                    .repeatForever(autoreverses: true)
+                                    .delay(Double(index) * 0.16),
+                                value: spinning
+                            )
+                    }
+                }
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 26)
+            .frame(maxWidth: 280)
+            .nsv3Glass(radius: 32)
+            .padding(24)
+        }
+        .onAppear { spinning = true }
+        .accessibilityElement(children: .combine)
     }
 }
