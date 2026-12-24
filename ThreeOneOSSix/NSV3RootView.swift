@@ -47,15 +47,6 @@ struct NSV3AmbientBackground: View {
     let accent: Color
     let animated: Bool
     @State private var drift = false
-    @AppStorage("nsv3.background") private var selectedBackground = ""
-
-    private var selectedURL: URL? {
-        guard !selectedBackground.isEmpty,
-              let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
-              let url = NSV3Backgrounds.fileURL(for: info),
-              FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url
-    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -93,13 +84,6 @@ struct NSV3AmbientBackground: View {
                         x: drift ? -proxy.size.width * 0.25 : proxy.size.width * 0.25,
                         y: drift ? proxy.size.height * 0.36 : proxy.size.height * 0.18
                     )
-                if let url = selectedURL {
-                    NSV3GIFBackgroundView(url: url)
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .clipped()
-                        .opacity(0.86)
-                    Color.black.opacity(0.42)
-                }
             }
         }
         .ignoresSafeArea()
@@ -161,6 +145,48 @@ enum NSV3GIFLoader {
         }
         guard !frames.isEmpty else { return nil }
         return UIImage.animatedImage(with: frames, duration: max(duration, 0.1))
+    }
+}
+
+struct NSV3TopBanner: View {
+    let accent: Color
+    @AppStorage("nsv3.background") private var selectedBackground = ""
+
+    private var selectedURL: URL? {
+        guard !selectedBackground.isEmpty,
+              let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
+              let url = NSV3Backgrounds.fileURL(for: info),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = width * 0.44
+            ZStack {
+                if let url = selectedURL {
+                    NSV3GIFBackgroundView(url: url)
+                        .frame(width: width, height: height)
+                        .clipped()
+                } else {
+                    Image("NSV3BannerDefault")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: height)
+                        .clipped()
+                }
+            }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.24), radius: 16, x: 0, y: 8)
+        }
+        .aspectRatio(1.0 / 0.44, contentMode: .fit)
+        .accessibilityLabel("NS V3")
     }
 }
 
@@ -296,6 +322,9 @@ struct NSV3RootView: View {
         ZStack(alignment: .bottom) {
             NSV3AmbientBackground(accent: accent, animated: animations)
             VStack(spacing: 0) {
+                NSV3TopBanner(accent: accent)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
                 if appState.needsUnlock {
                     unlockNotice
                         .padding(.horizontal, 20)
@@ -1055,8 +1084,8 @@ struct NSV3SettingsView: View {
         sectionLabel("FONDO ANIMADO", trailing: "ZYRON")
         LazyVGrid(columns: backgroundColumns, spacing: 8) {
             backgroundTile(
-                label: "Aurora NS",
-                imageName: nil,
+                label: "Portada NS",
+                imageName: "NSV3BannerDefault",
                 selected: selectedBackground.isEmpty,
                 downloading: false
             ) {
