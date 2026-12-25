@@ -1,9 +1,11 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import AVFoundation
 
 enum NSV3Tab: Int, CaseIterable, Identifiable {
     case functions
+    case music
     case compatibility
     case settings
 
@@ -12,6 +14,7 @@ enum NSV3Tab: Int, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .functions: return "Funciones"
+        case .music: return "Música"
         case .compatibility: return "Compatibilidad"
         case .settings: return "Ajustes"
         }
@@ -20,6 +23,7 @@ enum NSV3Tab: Int, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .functions: return "sparkles"
+        case .music: return "music.note"
         case .compatibility: return "checkmark.shield"
         case .settings: return "gearshape"
         }
@@ -88,35 +92,26 @@ struct NSV3AmbientBackground: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                RadialGradient(
-                    colors: [accent.opacity(0.56), accent.opacity(0.22), accent.opacity(0)],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: proxy.size.width * 0.58
-                )
-                    .frame(width: proxy.size.width * 1.2, height: proxy.size.width * 1.2)
+                Circle()
+                    .fill(accent.opacity(0.56))
+                    .frame(width: proxy.size.width * 1.1, height: proxy.size.width * 1.1)
+                    .blur(radius: 65)
                     .offset(
                         x: drift ? proxy.size.width * 0.30 : -proxy.size.width * 0.35,
                         y: drift ? -proxy.size.height * 0.28 : -proxy.size.height * 0.40
                     )
-                RadialGradient(
-                    colors: [accent.opacity(0.30), accent.opacity(0.12), accent.opacity(0)],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: proxy.size.width * 0.50
-                )
+                Circle()
+                    .fill(accent.opacity(0.30))
                     .frame(width: proxy.size.width * 1.0, height: proxy.size.width * 1.0)
+                    .blur(radius: 70)
                     .offset(
                         x: drift ? -proxy.size.width * 0.30 : proxy.size.width * 0.30,
                         y: drift ? proxy.size.height * 0.20 : -proxy.size.height * 0.20
                     )
-                RadialGradient(
-                    colors: [accent.opacity(0.24), accent.opacity(0.10), accent.opacity(0)],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: proxy.size.width * 0.46
-                )
+                Circle()
+                    .fill(accent.opacity(0.24))
                     .frame(width: proxy.size.width * 0.9, height: proxy.size.width * 0.9)
+                    .blur(radius: 80)
                     .offset(
                         x: drift ? -proxy.size.width * 0.25 : proxy.size.width * 0.25,
                         y: drift ? proxy.size.height * 0.36 : proxy.size.height * 0.18
@@ -139,10 +134,10 @@ struct NSV3ParticleField: View {
     let animated: Bool
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 14.0, paused: !animated)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animated)) { context in
             Canvas { graphics, size in
                 let time = context.date.timeIntervalSinceReferenceDate
-                for index in 0..<12 {
+                for index in 0..<22 {
                     let seed = Double(index)
                     let speed = 0.035 + (seed.truncatingRemainder(dividingBy: 5.0) * 0.005)
                     let phaseX = time * speed + seed * 2.7
@@ -164,6 +159,7 @@ struct NSV3ParticleField: View {
             }
         }
         .allowsHitTesting(false)
+        .blendMode(.screen)
         .accessibilityHidden(true)
     }
 }
@@ -538,13 +534,11 @@ struct NSV3RootView: View {
     @EnvironmentObject private var auth: NSV3AuthSession
     @EnvironmentObject private var appState: AppState
     @Environment(\.appLanguage) private var language
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
     @StateObject private var syncCenter = NSV3SyncCenter()
-    @State private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @StateObject private var musicPlayer = NSV3MusicPlayer()
     @State private var selectedTab: NSV3Tab = .functions
     @State private var showUnlock = false
     @State private var autoUnlockAttempted = false
@@ -556,7 +550,7 @@ struct NSV3RootView: View {
     }
 
     private var ambientAnimationsEnabled: Bool {
-        animations && !reduceMotion && !lowPowerMode && scenePhase == .active && selectedTab == .functions
+        animations && selectedTab == .functions
     }
 
     var body: some View {
@@ -574,6 +568,8 @@ struct NSV3RootView: View {
                     switch selectedTab {
                     case .functions:
                         NSV3FunctionsView(accent: accent)
+                    case .music:
+                        NSV3MusicView(accent: accent)
                     case .compatibility:
                         NSV3CompatibilityView(accent: accent)
                     case .settings:
@@ -588,7 +584,6 @@ struct NSV3RootView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
-            lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
             appState.detectSupport()
             patchStore.reload()
             if appState.needsUnlock, !appState.kernelExploitRunning, !autoUnlockAttempted {
@@ -601,13 +596,11 @@ struct NSV3RootView: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-            lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
         .task(id: auth.session?.token) {
             await syncCenter.autoSync(session: auth.session)
         }
         .environmentObject(syncCenter)
+        .environmentObject(musicPlayer)
         .fullScreenCover(isPresented: $showUnlock) {
             NavigationStack {
                 UnlockView()
@@ -619,6 +612,9 @@ struct NSV3RootView: View {
             }
             .environmentObject(appState)
             .environment(\.appLanguage, language)
+        }
+        .onDisappear {
+            musicPlayer.pause()
         }
     }
 
@@ -1027,7 +1023,9 @@ struct NSV3FunctionsView: View {
                     throw NSV3PatchActionError.noActiveReceipt
                 }
                 try await Task.detached(priority: .userInitiated) {
-                    try DevicePatchService.restore(receipt: receipt)
+                    // NS V2 restored over game-modified files without stopping
+                    // or asking to close the game; keep that behavior in NS V3.
+                    try DevicePatchService.restore(receipt: receipt, allowChangedTargets: true)
                 }.value
                 activeIDs.remove(id)
                 statusMessage = "\(info.title): desactivado en \(elapsed(started))."
@@ -1041,7 +1039,7 @@ struct NSV3FunctionsView: View {
                     for other in previous {
                         guard let otherID = UUID(uuidString: other.uuid),
                               let receipt = DevicePatchService.latestReceipt(projectID: otherID) else { continue }
-                        try DevicePatchService.restore(receipt: receipt)
+                        try DevicePatchService.restore(receipt: receipt, allowChangedTargets: true)
                     }
                     // Skip BackupCenter's duplicate snapshot here: PatchTransaction
                     // already keeps a verified backup and journal for this write.
@@ -1885,4 +1883,271 @@ struct NSV3SettingsView: View {
         .nsv3Glass(radius: 21)
     }
 
+}
+
+@MainActor
+final class NSV3MusicPlayer: NSObject, ObservableObject {
+    @Published private(set) var isPlaying = false
+    @Published private(set) var isAvailable = false
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var elapsed: Double = 0
+    @Published private(set) var errorMessage: String?
+
+    private var player: AVAudioPlayer?
+    private var timer: Timer?
+
+    override init() {
+        super.init()
+        prepare()
+    }
+
+    func prepare() {
+        guard let asset = NSDataAsset(name: "NSV3Music"), !asset.data.isEmpty else {
+            isAvailable = false
+            errorMessage = "No se encontró la pista incluida."
+            return
+        }
+        do {
+            let audio = try AVAudioPlayer(data: asset.data)
+            audio.numberOfLoops = -1
+            audio.volume = 0.72
+            audio.prepareToPlay()
+            player = audio
+            duration = audio.duration
+            elapsed = 0
+            isAvailable = true
+            errorMessage = nil
+        } catch {
+            isAvailable = false
+            errorMessage = "No se pudo cargar la música: \(error.localizedDescription)"
+        }
+    }
+
+    func togglePlayback() {
+        if isPlaying { pause() } else { play() }
+    }
+
+    func play() {
+        guard let player, isAvailable else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            if player.currentTime >= max(0, duration - 0.1) { player.currentTime = 0 }
+            player.play()
+            isPlaying = true
+            startTimer()
+        } catch {
+            isPlaying = false
+            errorMessage = "No se pudo reproducir la música: \(error.localizedDescription)"
+        }
+    }
+
+    func pause() {
+        player?.pause()
+        isPlaying = false
+        stopTimer()
+        elapsed = player?.currentTime ?? 0
+    }
+
+    func restart() {
+        player?.currentTime = 0
+        elapsed = 0
+        if isPlaying { player?.play() }
+    }
+
+    func seek(to time: TimeInterval) {
+        guard let player else { return }
+        let clamped = min(max(0, time), duration)
+        player.currentTime = clamped
+        elapsed = clamped
+    }
+
+    private func startTimer() {
+        stopTimer()
+        let timer = Timer(timeInterval: 0.25, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    @objc private func tick() {
+        guard let player else { return }
+        elapsed = player.currentTime
+        if !player.isPlaying, isPlaying {
+            isPlaying = false
+            stopTimer()
+        }
+    }
+}
+
+struct NSV3MusicView: View {
+    @EnvironmentObject private var music: NSV3MusicPlayer
+    let accent: Color
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                NSV3Header(
+                    eyebrow: "NS SOFTWARE",
+                    title: "Música",
+                    subtitle: "NS V3 Music"
+                )
+                playerCard
+                noteCard
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 120)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var playerCard: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [accent.opacity(0.78), accent.opacity(0.18), Color.white.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(height: 210)
+                Image("NSV3Hero")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 150, height: 150)
+                    .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 34, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.28), radius: 24, x: 0, y: 12)
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.15), lineWidth: 1)
+            )
+            VStack(spacing: 4) {
+                Text("PISTA INCLUIDA")
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(1.5)
+                    .foregroundStyle(.white.opacity(0.55))
+                Text("NS V3 Music")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("Música de fondo NS SOFTWARE")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.58))
+            }
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(music.isPlaying ? NSV3Theme.mint : Color.white.opacity(0.35))
+                    .frame(width: 7, height: 7)
+                Text(music.isPlaying ? "Reproduciendo en bucle" : (music.isAvailable ? "En pausa" : "Pista no disponible"))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.76))
+                Spacer()
+            }
+            Slider(
+                value: Binding(
+                    get: { music.elapsed },
+                    set: { music.seek(to: $0) }
+                ),
+                in: 0...max(music.duration, 1)
+            )
+            .tint(accent)
+            .disabled(!music.isAvailable)
+            HStack {
+                Text(clock(music.elapsed))
+                Spacer()
+                Text(clock(music.duration))
+            }
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.56))
+            HStack(spacing: 10) {
+                Button {
+                    music.restart()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .frame(width: 47, height: 47)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(NSV3PressStyle())
+                .nsv3Glass(radius: 23)
+                .disabled(!music.isAvailable)
+                Button {
+                    music.togglePlayback()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 15, weight: .bold))
+                        Text(music.isPlaying ? "Pausar" : "Reproducir")
+                            .font(.system(size: 15, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 47)
+                    .background(
+                        RoundedRectangle(cornerRadius: 23, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [accent, accent.opacity(0.64)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 23, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(!music.isAvailable)
+            }
+            if let error = music.errorMessage {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(NSV3Theme.warm)
+            }
+        }
+        .padding(18)
+        .nsv3Glass(radius: 28)
+    }
+
+    private var noteCard: some View {
+        HStack(spacing: 10) {
+            NSV3IconBadge(text: "MP", accent: accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("REPRODUCTOR NS V3")
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(.white.opacity(0.50))
+                Text("La música sigue sonando mientras cambias de pestaña.")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+                Text("Pista tomada de NS V2 · control total desde este panel")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.50))
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .nsv3Glass(radius: 21)
+    }
+
+    private func clock(_ value: Double) -> String {
+        let total = max(0, Int(value.rounded(.down)))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
 }
