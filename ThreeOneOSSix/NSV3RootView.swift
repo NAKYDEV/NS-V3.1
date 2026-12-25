@@ -40,6 +40,8 @@ enum NSV3Theme {
     ]
 
     static let accentNames = ["Violeta", "Cian", "Rosa", "Esmeralda", "Dorado"]
+    static let activeGreen = Color(red: 0.24, green: 0.95, blue: 0.56)
+    static let alertRed = Color(red: 1.00, green: 0.31, blue: 0.37)
     static let mint = Color(red: 0.63, green: 1.00, blue: 0.84)
     static let warm = Color(red: 1.00, green: 0.80, blue: 0.60)
 
@@ -384,41 +386,50 @@ struct NSV3GlassModifier: ViewModifier {
     func body(content: Content) -> some View {
         let amount = min(max(glassLevel, 0.0), 1.0)
         let accent = NSV3Theme.accent(accentIndex, customHex: customAccentHex)
+        let shade = 0.30 - amount * 0.16
         return content
             .background {
                 let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(Color.white.opacity(0.012 + amount * 0.028))
+                    // No opaque material layer: the animated background must
+                    // remain visible through the glass. The dark tint is kept
+                    // light and decreases with the glass-intensity slider.
+                    shape.fill(Color(red: 0.025, green: 0.025, blue: 0.060).opacity(shade))
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.10 + amount * 0.10),
+                                Color.white.opacity(0.10 + amount * 0.13),
                                 Color.clear,
-                                accent.opacity(amount * 0.045)
+                                accent.opacity(0.04 + amount * 0.05)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
+                    shape.fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.09 + amount * 0.09), Color.clear],
+                            center: .topLeading,
+                            startRadius: 0,
+                            endRadius: radius * 3.4
+                        )
+                    )
                     shape.strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color.white.opacity(0.42 + amount * 0.24),
-                                accent.opacity(0.18),
-                                Color.white.opacity(0.10)
+                                Color.white.opacity(0.50 + amount * 0.26),
+                                accent.opacity(0.36),
+                                Color.white.opacity(0.06)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 0.9
+                        lineWidth: 0.8
                     )
-                    shape.strokeBorder(Color.black.opacity(0.16), lineWidth: 0.5)
-                        .offset(y: 0.5)
                 }
                 .compositingGroup()
-                .shadow(color: Color.black.opacity(0.22), radius: 16, x: 0, y: 9)
-                .shadow(color: accent.opacity(0.05 + amount * 0.07), radius: 18, x: 0, y: 0)
+                .shadow(color: Color.black.opacity(0.18), radius: 15, x: 0, y: 8)
+                .shadow(color: accent.opacity(0.06 + amount * 0.08), radius: 18, x: 0, y: 0)
             }
     }
 }
@@ -448,7 +459,7 @@ struct NSV3Switch: View {
                 .fill(
                     LinearGradient(
                         colors: isOn
-                            ? [tint.opacity(0.98), tint.opacity(0.68)]
+                            ? [NSV3Theme.activeGreen.opacity(0.98), NSV3Theme.activeGreen.opacity(0.68)]
                             : [Color.white.opacity(0.10), Color.white.opacity(0.18)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -464,7 +475,7 @@ struct NSV3Switch: View {
                         lineWidth: 0.8
                     )
                 )
-                .shadow(color: isOn ? tint.opacity(0.42) : .clear, radius: isOn ? 7 : 0)
+                .shadow(color: isOn ? NSV3Theme.activeGreen.opacity(0.42) : .clear, radius: isOn ? 7 : 0)
                 .frame(width: 36, height: 21)
             Circle()
                 .fill(
@@ -512,10 +523,14 @@ struct NSV3Header: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(eyebrow)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(2.4)
-                .foregroundStyle(.white.opacity(0.55))
+            HStack(alignment: .center, spacing: 8) {
+                Text(eyebrow)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(2.4)
+                    .foregroundStyle(.white.opacity(0.55))
+                Spacer(minLength: 4)
+                NSV3StatusBadges()
+            }
             Text(title)
                 .font(.system(size: titleSize, weight: .bold))
                 .foregroundStyle(.white)
@@ -526,6 +541,74 @@ struct NSV3Header: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct NSV3StatusBadges: View {
+    @EnvironmentObject private var syncCenter: NSV3SyncCenter
+    @EnvironmentObject private var auth: NSV3AuthSession
+
+    private var onlineTitle: String {
+        switch syncCenter.online {
+        case .some(true): return "Sistema en línea"
+        case .some(false): return "Sin conexión"
+        case .none: return "Sistema..."
+        }
+    }
+
+    private var cloudTitle: String {
+        if syncCenter.isSyncing { return "Cloud ..." }
+        return syncCenter.cloudReady ? "Cloud OK" : "Cloud OFF"
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            badge(title: onlineTitle, active: syncCenter.online == true, busy: false) {
+                Task { await syncCenter.ping(session: auth.session) }
+            }
+            badge(title: cloudTitle, active: syncCenter.cloudReady, busy: syncCenter.isSyncing) {
+                Task { await syncCenter.retrySync(session: auth.session) }
+            }
+        }
+    }
+
+    private func badge(
+        title: String,
+        active: Bool,
+        busy: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if busy {
+                    ProgressView()
+                        .tint(active ? NSV3Theme.activeGreen : NSV3Theme.alertRed)
+                        .scaleEffect(0.45)
+                        .frame(width: 8, height: 8)
+                } else {
+                    Circle()
+                        .fill(active ? NSV3Theme.activeGreen : NSV3Theme.alertRed)
+                        .frame(width: 6, height: 6)
+                        .shadow(color: (active ? NSV3Theme.activeGreen : NSV3Theme.alertRed).opacity(0.75), radius: 3)
+                }
+                Text(title)
+                    .font(.system(size: 9, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.80)
+            }
+            .foregroundStyle(active ? NSV3Theme.activeGreen : NSV3Theme.alertRed)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(
+                Capsule().fill((active ? NSV3Theme.activeGreen : NSV3Theme.alertRed).opacity(0.12))
+            )
+            .overlay(
+                Capsule().strokeBorder((active ? NSV3Theme.activeGreen : NSV3Theme.alertRed).opacity(0.34), lineWidth: 0.6)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 }
 
@@ -678,24 +761,61 @@ struct NSV3TabBar: View {
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.systemImage)
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: 18, weight: .semibold))
                         Text(tab.title)
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.72)
+                            .minimumScaleFactor(0.68)
                     }
                     .foregroundStyle(bubbleSelection == tab ? Color.white : Color.white.opacity(0.52))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 10)
                     .background {
                         if bubbleSelection == tab {
-                            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                .fill(accent.opacity(0.25))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-                                )
-                                .matchedGeometryEffect(id: "nsv3.tab.bubble", in: bubbleNamespace)
+                            ZStack {
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [accent.opacity(0.66), accent.opacity(0.22)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                Capsule()
+                                    .fill(
+                                        RadialGradient(
+                                            colors: [Color.white.opacity(0.42), Color.clear],
+                                            center: .topLeading,
+                                            startRadius: 0,
+                                            endRadius: 70
+                                        )
+                                    )
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color.clear, Color.black.opacity(0.22)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                Capsule()
+                                    .strokeBorder(
+                                        LinearGradient(
+                                            colors: [
+                                                Color.white.opacity(0.92),
+                                                accent.opacity(0.72),
+                                                Color.white.opacity(0.14)
+                                            ],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 1.25
+                                    )
+                            }
+                            .padding(.horizontal, -3)
+                            .shadow(color: accent.opacity(0.65), radius: 15, x: 0, y: 0)
+                            .shadow(color: .black.opacity(0.32), radius: 8, x: 0, y: 6)
+                            .matchedGeometryEffect(id: "nsv3.tab.bubble", in: bubbleNamespace)
                         }
                     }
                     .contentShape(Rectangle())
@@ -703,9 +823,9 @@ struct NSV3TabBar: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(5)
+        .padding(6)
         .nsv3Glass(radius: 32)
-        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: bubbleSelection)
+        .animation(.spring(response: 0.42, dampingFraction: 0.70), value: bubbleSelection)
         .onAppear { bubbleSelection = selection }
         .onChange(of: selection) { newValue in
             if bubbleSelection != newValue { bubbleSelection = newValue }
@@ -789,9 +909,9 @@ struct NSV3PatchCard: View {
             .nsv3Glass(radius: 20)
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(isOn ? accent.opacity(0.72) : Color.clear, lineWidth: 1.2)
+                    .strokeBorder(isOn ? NSV3Theme.activeGreen.opacity(0.82) : Color.clear, lineWidth: 1.2)
             )
-            .shadow(color: isOn ? accent.opacity(0.24) : .clear, radius: 12, x: 0, y: 0)
+            .shadow(color: isOn ? NSV3Theme.activeGreen.opacity(0.30) : .clear, radius: 12, x: 0, y: 0)
         }
         .buttonStyle(NSV3PressStyle())
         .disabled(isDisabled)
@@ -822,7 +942,6 @@ struct NSV3FunctionsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     NSV3TopBanner(accent: accent)
                         .padding(.horizontal, -4)
-                    statusStrip
                     NSV3Header(
                         eyebrow: "NS SOFTWARE",
                         title: "Funciones",
@@ -855,71 +974,6 @@ struct NSV3FunctionsView: View {
             patchStore.reload()
             refreshActive()
         }
-    }
-
-    private var onlineLabel: String {
-        switch syncCenter.online {
-        case .some(true): return "Sistema en línea"
-        case .some(false): return "Sistema sin conexión"
-        case .none: return "Comprobando..."
-        }
-    }
-
-    private var cloudLabel: String {
-        if syncCenter.isSyncing { return "Cloud ..." }
-        return syncCenter.cloudReady ? "Cloud OK" : "Cloud OFF"
-    }
-
-    private var statusStrip: some View {
-        HStack(spacing: 8) {
-            statusChip(
-                title: onlineLabel,
-                icon: "dot.radiowaves.left.and.right",
-                active: syncCenter.online == true
-            ) {
-                Task { await syncCenter.ping(session: auth.session) }
-            }
-            statusChip(
-                title: cloudLabel,
-                icon: "cloud",
-                active: syncCenter.cloudReady,
-                busy: syncCenter.isSyncing
-            ) {
-                Task { await syncCenter.retrySync(session: auth.session) }
-            }
-        }
-    }
-
-    private func statusChip(
-        title: String,
-        icon: String,
-        active: Bool,
-        busy: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 9, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if busy {
-                    ProgressView()
-                        .tint(.white)
-                        .scaleEffect(0.55)
-                        .frame(width: 10, height: 10)
-                }
-            }
-            .foregroundStyle(.white.opacity(active ? 0.95 : 0.72))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(NSV3PressStyle())
-        .nsv3Glass(radius: 15)
     }
 
     private var statusArea: some View {
@@ -1375,9 +1429,7 @@ struct NSV3SettingsView: View {
                     title: "Ajustes",
                     subtitle: "Cuenta, apariencia y sistema"
                 )
-                licenseCard
-                keyCard
-                deviceCard
+                accountCard
                 creditsCard
                 sectionLabel("APARIENCIA · LIQUID GLASS", trailing: "ESTILO")
                 colorRow
@@ -1465,6 +1517,112 @@ struct NSV3SettingsView: View {
         formatter.locale = Locale(identifier: "es_ES")
         formatter.dateFormat = "d MMM yyyy"
         return "Vence el \(formatter.string(from: expiry)) · NS IOS V3"
+    }
+
+    private var accountCard: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 12) {
+                Image("NSV3Avatar")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 62, height: 62)
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle().strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.82), accent.opacity(0.62)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.3
+                        )
+                    )
+                    .shadow(color: accent.opacity(0.52), radius: 13)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("NS IOS")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(1.8)
+                        .foregroundStyle(.white.opacity(0.58))
+                    Text(remainingLine)
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("Tiempo restante")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.56))
+                }
+                Spacer(minLength: 4)
+                Text("Activa")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(NSV3Theme.activeGreen)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(NSV3Theme.activeGreen.opacity(0.13)))
+                    .overlay(Capsule().strokeBorder(NSV3Theme.activeGreen.opacity(0.34), lineWidth: 0.7))
+            }
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(height: 1)
+            HStack(spacing: 7) {
+                Text("KEY GUARDADA")
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(.white.opacity(0.52))
+                Spacer()
+                if copiedKey {
+                    Text("Key copiada")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(NSV3Theme.activeGreen)
+                }
+                Button {
+                    revealKey.toggle()
+                } label: {
+                    Image(systemName: revealKey ? "eye.slash" : "eye")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .frame(width: 29, height: 29)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(revealKey ? "Ocultar key" : "Mostrar key")
+                Button {
+                    guard !auth.rememberedKey.isEmpty else { return }
+                    UIPasteboard.general.string = auth.rememberedKey
+                    copiedKey = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                        copiedKey = false
+                    }
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .frame(width: 29, height: 29)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(auth.rememberedKey.isEmpty)
+                .accessibilityLabel("Copiar key")
+            }
+            Text(auth.rememberedKey.isEmpty ? "No guardada" : (revealKey ? auth.rememberedKey : "••••••••••••"))
+                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.62)
+            HStack(spacing: 8) {
+                Image(systemName: "iphone")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("\(UIDevice.current.model) · iOS \(AppInfo.osVersion)")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+                Spacer(minLength: 4)
+            }
+            Text(expiryLine)
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.56))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .nsv3Glass(radius: 27)
     }
 
     private var remainingLine: String {
