@@ -1090,14 +1090,19 @@ struct NSV3FunctionsView: View {
                     return activeIDs.contains(otherID)
                 }
                 try await Task.detached(priority: .userInitiated) {
-                    for other in previous {
-                        guard let otherID = UUID(uuidString: other.uuid),
-                              let receipt = DevicePatchService.latestReceipt(projectID: otherID) else { continue }
-                        try DevicePatchService.restore(receipt: receipt, allowChangedTargets: true)
+                    let receipts = previous.compactMap { other -> PatchTransactionReceipt? in
+                        guard let otherID = UUID(uuidString: other.uuid) else { return nil }
+                        return DevicePatchService.latestReceipt(projectID: otherID)
                     }
-                    // Skip BackupCenter's duplicate snapshot here: PatchTransaction
-                    // already keeps a verified backup and journal for this write.
-                    _ = try DevicePatchService.apply(project: project, fast: true)
+                    // One grant scope for restore + apply: halves the slow
+                    // bad_query round trips on iOS 26. PatchTransaction keeps
+                    // its own verified backup/journal; no second BackupCenter
+                    // snapshot is needed.
+                    _ = try DevicePatchService.restoreAndApply(
+                        receipts: receipts,
+                        project: project,
+                        fast: true
+                    )
                 }.value
                 for other in previous {
                     if let otherID = UUID(uuidString: other.uuid) {
@@ -1107,10 +1112,10 @@ struct NSV3FunctionsView: View {
                 activeIDs.insert(id)
                 statusMessage = "\(info.title): activado en \(elapsed(started))."
             }
-            patchStore.reload()
-            syncCenter.refreshInstalled()
+            // The project files did not change during apply/restore. Reloading
+            // all 16 .3105 packages here made the "Inyectando" overlay sit for
+            // seconds after the actual write had already finished.
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            try? await Task.sleep(nanoseconds: 140_000_000)
         } catch {
             statusMessage = "No se pudo cambiar el parche: \(error.localizedDescription)"
             patchStore.reload()

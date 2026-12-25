@@ -56,6 +56,46 @@ enum DevicePatchService {
         }
     }
 
+    /// Restores any active patch of the same game and applies the new one
+    /// inside ONE container-grant scope. On bad_query each granted folder is
+    /// an XPC round trip to containermanagerd; doing restore and apply as two
+    /// separate transactions paid for the container root twice.
+    static func restoreAndApply(
+        receipts: [PatchTransactionReceipt],
+        project: PatchProject,
+        fast: Bool = true
+    ) throws -> PatchTransactionReceipt {
+        var bundleIDs = orderedBundleIdentifiers(in: project)
+        var seen = Set(bundleIDs)
+        for receipt in receipts {
+            for bundleID in try PatchTransaction.requiredBundleIdentifiers(for: receipt)
+                where seen.insert(bundleID).inserted {
+                bundleIDs.append(bundleID)
+            }
+        }
+        return try withResolvedContainers(bundleIDs: bundleIDs) { roots in
+            let resolver: (String) throws -> URL = { bundleID in
+                guard let root = roots[bundleID] else {
+                    throw PatchPackageError.targetAppUnavailable(bundleID)
+                }
+                return root
+            }
+            for receipt in receipts {
+                try PatchTransaction.restore(
+                    receipt: receipt,
+                    allowChangedTargets: true,
+                    containerResolver: resolver
+                )
+            }
+            return try PatchTransaction.apply(
+                project: project,
+                backupRoot: try PatchProjectLibrary.backupRootURL(),
+                containerResolver: resolver,
+                backupCenter: fast ? nil : .shared
+            )
+        }
+    }
+
     static func resetToAppliedState(
         receipt: PatchTransactionReceipt,
         project: PatchProject
