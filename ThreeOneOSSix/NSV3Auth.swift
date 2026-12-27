@@ -58,6 +58,16 @@ final class NSV3AuthSession: ObservableObject {
             errorMessage = "Escribe tu licencia NS V3."
             return
         }
+        // A stored, still-valid session can be resumed without calling
+        // /login again. This keeps manual login from re-activating/resetting
+        // the same license on every app open.
+        if key == rememberedKey, let stored = Self.readSession(), Self.isUsable(stored) {
+            session = stored
+            errorMessage = nil
+            statusMessage = ""
+            isAuthenticated = true
+            return
+        }
         isBusy = true
         errorMessage = nil
         statusMessage = "Validando licencia con Zyron..."
@@ -370,6 +380,148 @@ enum NSV3MusicFeed {
     }
 }
 
+struct NSV3DiscordProfile: Codable, Equatable {
+    let id: String
+    let username: String
+    let globalName: String
+    let avatar: String
+
+    var displayName: String {
+        globalName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? username : globalName
+    }
+}
+
+@MainActor
+final class NSV3DiscordAuth: ObservableObject {
+    static let shared = NSV3DiscordAuth()
+    let clientID = "1532581930393014442"
+    let redirectURI = "nsv3://discord-callback"
+    let ownerDiscordID = "932762773404934214"
+    private let profileKey = "nsv3.discord.profile"
+    private let tokenKey = "nsv3.discord.oauth.token"
+    private let stateKey = "nsv3.discord.oauth.state"
+
+    @Published private(set) var profile: NSV3DiscordProfile?
+    @Published private(set) var isBusy = false
+    @Published var errorMessage: String?
+
+    var isVerified: Bool { profile?.id == ownerDiscordID }
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: profileKey),
+           let saved = try? JSONDecoder().decode(NSV3DiscordProfile.self, from: data) {
+            profile = saved
+        }
+    }
+
+    func startConnect() {
+        let state = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        UserDefaults.standard.set(state, forKey: stateKey)
+        errorMessage = nil
+        var components = URLComponents(string: "https://discord.com/oauth2/authorize")!
+        components.queryItems = [
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "response_type", value: "token"),
+            URLQueryItem(name: "scope", value: "identify"),
+            URLQueryItem(name: "state", value: state)
+        ]
+        guard let url = components.url else {
+            errorMessage = "No se pudo preparar la conexión con Discord."
+            return
+        }
+        UIApplication.shared.open(url)
+    }
+
+    @discardableResult
+    func handle(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "nsv3",
+              url.host?.lowercased() == "discord-callback" else { return false }
+        let parts = (url.fragment ?? "").split(separator: "&")
+        var values: [String: String] = [:]
+        for part in parts {
+            let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
+            if pair.count == 2 { values[pair[0]] = pair[1].removingPercentEncoding ?? pair[1] }
+        }
+        guard values["state"] == UserDefaults.standard.string(forKey: stateKey) else {
+            errorMessage = "La respuesta de Discord no se pudo validar. Inténtalo otra vez."
+            return true
+        }
+        guard let token = values["access_token"], !token.isEmpty else {
+            errorMessage = "Discord no devolvió acceso a tu cuenta."
+            return true
+        }
+        UserDefaults.standard.set(token, forKey: tokenKey)
+        Task { await fetchProfile(token: token) }
+        return true
+    }
+
+    private func fetchProfile(token: String) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            guard let url = URL(string: "https://discord.com/api/v10/users/@me") else { return }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = json["id"] as? String,
+                  let username = json["username"] as? String else {
+                errorMessage = "No se pudo leer tu cuenta de Discord."
+                return
+            }
+            let profile = NSV3DiscordProfile(
+                id: id,
+                username: username,
+                globalName: json["global_name"] as? String ?? "",
+                avatar: json["avatar"] as? String ?? ""
+            )
+            self.profile = profile
+            if let encoded = try? JSONEncoder().encode(profile) {
+                UserDefaults.standard.set(encoded, forKey: profileKey)
+            }
+            UserDefaults.standard.set(id, forKey: "nsv3.discord.id")
+            UserDefaults.standard.set(profile.displayName, forKey: "nsv3.discord.name")
+            UserDefaults.standard.set(username, forKey: "nsv3.discord.handle")
+            UserDefaults.standard.set(isVerified, forKey: "nsv3.discord.verified")
+            UserDefaults.standard.set(profile.displayName, forKey: "nsv3.profileName")
+            errorMessage = nil
+
+            var avatarURL: URL?
+            if profile.avatar.hasPrefix("a_") {
+                avatarURL = URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(profile.avatar).gif?size=256")
+            } else if !profile.avatar.isEmpty {
+                avatarURL = URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(profile.avatar).png?size=256")
+            }
+            if let avatarURL {
+                let result = try? await URLSession.shared.data(from: avatarURL)
+                if let imageData = result?.0, !imageData.isEmpty {
+                    try? NSV3ProfileStore.saveAvatar(imageData)
+                    UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
+                    UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
+                    UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
+                    UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.avatarRevision")
+                }
+            }
+        } catch {
+            errorMessage = "No se pudo conectar Discord: \(error.localizedDescription)"
+        }
+    }
+
+    func disconnect() {
+        profile = nil
+        errorMessage = nil
+        UserDefaults.standard.removeObject(forKey: profileKey)
+        UserDefaults.standard.removeObject(forKey: tokenKey)
+        UserDefaults.standard.removeObject(forKey: stateKey)
+        UserDefaults.standard.set("", forKey: "nsv3.discord.id")
+        UserDefaults.standard.set("", forKey: "nsv3.discord.name")
+        UserDefaults.standard.set("", forKey: "nsv3.discord.handle")
+        UserDefaults.standard.set(false, forKey: "nsv3.discord.verified")
+    }
+}
+
 struct NSV3BackgroundInfo: Identifiable {
     let id: String
     let label: String
@@ -500,7 +652,7 @@ struct NSV3LoginView: View {
                 .fill(accent.opacity(0.32))
                 .frame(width: 180, height: 180)
                 .blur(radius: 34)
-            NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero")
+            NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero", fit: true)
                 .frame(width: 164, height: 164)
                 .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
                 .overlay(

@@ -30,6 +30,17 @@ struct ThreeOneOSSixApp: App {
         log("app: 3106 \(appVersion) (\(appBuild)) launching — iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)) \(AppInfo.machineName) cpu=\(cpu)")
         SandboxAccess.prepare()
         TempSpaceRegistry.purgeExpired()
+        // One-time reset of the v25 crop state: some photos inherited an old
+        // zoom. New adjustments made after this build persist normally.
+        if !UserDefaults.standard.bool(forKey: "nsv3.zoomFixMigration") {
+            UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
+            UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
+            UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
+            UserDefaults.standard.set(1.0, forKey: "nsv3.banner.zoom")
+            UserDefaults.standard.set(0, forKey: "nsv3.banner.offsetX")
+            UserDefaults.standard.set(0, forKey: "nsv3.banner.offsetY")
+            UserDefaults.standard.set(true, forKey: "nsv3.zoomFixMigration")
+        }
     }
 
     private var language: AppLanguage {
@@ -171,6 +182,7 @@ struct ThreeOneOSSixApp: App {
                 checkForUpdateThrottled()
             }
             .onOpenURL { url in
+                if NSV3DiscordAuth.shared.handle(url) { return }
                 // Config backup packages (.3106cfg) route to the migration
                 // importer; everything else stays on the patch-package path.
                 if url.isFileURL,

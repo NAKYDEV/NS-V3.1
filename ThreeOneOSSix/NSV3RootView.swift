@@ -384,11 +384,17 @@ enum NSV3ProfileStore {
         guard let url = avatarURL else { throw CocoaError(.fileNoSuchFile) }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
+        UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
+        UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
+        UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.avatarRevision")
     }
 
     static func resetAvatar() {
         if let url = avatarURL { try? FileManager.default.removeItem(at: url) }
+        UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
+        UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
+        UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.avatarRevision")
     }
 
@@ -500,10 +506,11 @@ enum NSV3MediaStore {
 struct NSV3StoredMediaImageView: UIViewRepresentable {
     let data: Data?
     let fallbackName: String
+    var fit: Bool = false
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView()
-        view.contentMode = .scaleAspectFill
+        view.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
         view.clipsToBounds = true
         view.backgroundColor = .clear
         return view
@@ -521,10 +528,11 @@ struct NSV3StoredMediaImageView: UIViewRepresentable {
 struct NSV3StoredMediaView: View {
     let key: String
     let fallbackName: String
+    var fit: Bool = false
     @AppStorage("nsv3.mediaRevision") private var revision = 0
 
     var body: some View {
-        NSV3StoredMediaImageView(data: NSV3MediaStore.data(for: key), fallbackName: fallbackName)
+        NSV3StoredMediaImageView(data: NSV3MediaStore.data(for: key), fallbackName: fallbackName, fit: fit)
             .id(revision)
     }
 }
@@ -1310,6 +1318,9 @@ struct NSV3FunctionsView: View {
         .onAppear {
             patchStore.reload()
             refreshActive()
+            if let saved = NSV3PatchCategory(rawValue: UserDefaults.standard.string(forKey: "nsv3.functions.category") ?? "") {
+                category = saved
+            }
         }
         .onChange(of: syncCenter.installed) { _ in
             patchStore.reload()
@@ -1364,7 +1375,9 @@ struct NSV3FunctionsView: View {
             HStack(spacing: 8) {
                 ForEach(availableCategories) { item in
                     Button {
-                        category = item
+                        withAnimation(.easeInOut(duration: 0.22)) { category = item }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        UserDefaults.standard.set(item.rawValue, forKey: "nsv3.functions.category")
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: item.icon)
@@ -1842,6 +1855,7 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.background") private var selectedBackground = ""
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.id") private var discordID = ""
+    @AppStorage("nsv3.discord.verified") private var discordVerified = false
     @AppStorage("nsv3.discord.name") private var discordName = ""
     @AppStorage("nsv3.discord.handle") private var discordHandle = ""
     @AppStorage("nsv3.autoLogin") private var autoLogin = false
@@ -1862,6 +1876,7 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.avatar.offsetX") private var avatarOffsetX = 0.0
     @AppStorage("nsv3.avatar.offsetY") private var avatarOffsetY = 0.0
     @State private var showAvatarCrop = false
+    @StateObject private var discordAuth = NSV3DiscordAuth.shared
     @State private var downloadingBackgroundID = ""
     @State private var backgroundMessage = ""
     private let backgroundColumns = [
@@ -1878,15 +1893,15 @@ struct NSV3SettingsView: View {
                     subtitle: "Cuenta, apariencia y sistema"
                 )
                 accountCard
-                autoLoginRow
                 devsCard
                 sectionLabel("APARIENCIA · LIQUID GLASS", trailing: "ESTILO")
                 colorRow
                 animationsRow
                 glassRow
                 backgroundSection
-                sectionLabel("IMAGEN DEL LOGIN", trailing: "GALERÍA")
+                sectionLabel("INICIO DE SESIÓN", trailing: "LOGIN")
                 loginImageRow
+                autoLoginRow
                 Link(destination: URL(string: "https://discord.gg/nssoftware")!) {
                     HStack(spacing: 10) {
                         NSV3IconBadge(text: "DC", accent: accent)
@@ -2042,7 +2057,7 @@ struct NSV3SettingsView: View {
 
     private var loginImageRow: some View {
         HStack(spacing: 11) {
-            NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero")
+            NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero", fit: true)
                 .frame(width: 58, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
@@ -2095,7 +2110,7 @@ struct NSV3SettingsView: View {
     }
 
     private var isVerifiedDiscord: Bool {
-        NSV3Developers.entries.contains(where: { $0.id == discordID }) && !discordID.isEmpty
+        discordVerified && discordAuth.isVerified
     }
 
     @MainActor
@@ -2279,30 +2294,54 @@ struct NSV3SettingsView: View {
             Text(expiryLine)
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.56))
-            Button {
-                discordDraft = discordID
-                showDiscordLink = true
-            } label: {
+            if discordAuth.profile != nil {
                 HStack(spacing: 8) {
-                    Image(systemName: discordID.isEmpty ? "person.badge.plus" : "checkmark.seal.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(discordID.isEmpty ? .white.opacity(0.78) : Color(red: 0.28, green: 0.72, blue: 1.0))
-                    Text(discordID.isEmpty ? "Conectar con Discord" : "Discord conectado · @\(discordHandle)\(isVerifiedDiscord ? " · Verificado" : "")")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.28, green: 0.72, blue: 1.0))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Discord conectado")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.90))
+                        Text("@\(discordHandle)\(isVerifiedDiscord ? " · Verificado" : "")")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.52))
+                    }
                     Spacer(minLength: 4)
-                    if discordBusy { ProgressView().tint(.white).scaleEffect(0.7) }
-                    else if !discordID.isEmpty { Text("Cambiar").font(.system(size: 9.5)).foregroundStyle(.white.opacity(0.45)) }
+                    Button("Desconectar") { discordAuth.disconnect() }
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(.white.opacity(0.07), in: Capsule())
+                        .buttonStyle(NSV3PressStyle())
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            } else {
+                Button { discordAuth.startConnect() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bubble.left.and.bubble.right.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 29, height: 29)
+                            .background(Color(red: 0.33, green: 0.39, blue: 0.96), in: Circle())
+                        Text("Conectar con Discord")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.90))
+                        Spacer(minLength: 4)
+                        if discordAuth.isBusy { ProgressView().tint(.white).scaleEffect(0.7) }
+                        else { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.46)) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(NSV3PressStyle())
             }
-            .buttonStyle(NSV3PressStyle())
-            if !discordMessage.isEmpty {
-                Text(discordMessage)
+            if let error = discordAuth.errorMessage, !error.isEmpty {
+                Text(error)
                     .font(.system(size: 9.5))
                     .foregroundStyle(NSV3Theme.warm)
             }
@@ -2862,13 +2901,12 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
                 throw NSError(domain: "NSV3Music", code: 2, userInfo: [NSLocalizedDescriptionKey: "No hay pistas disponibles."])
             }
             tracks = parsed
-            let saved = UserDefaults.standard.string(forKey: "nsv3.music.trackID")
             let remoteDefault = json["defaultTrackId"] as? String
-            let chosen = parsed.first(where: { $0.id == saved })
-                ?? parsed.first(where: { $0.id == remoteDefault })
+            let chosen = parsed.first(where: { $0.id == remoteDefault })
                 ?? parsed[0]
             await load(track: chosen, session: session, autoPlay: false)
             startIfAutoplay()
+            Task { await self.preloadRemainingTracks(session: session) }
         } catch {
             errorMessage = "No se pudo cargar la música desde Zyron: \(error.localizedDescription)"
         }
@@ -2914,6 +2952,21 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
             if autoPlay { play() }
         } catch {
             errorMessage = "No se pudo cargar la música: \(error.localizedDescription)"
+        }
+    }
+
+    private func preloadRemainingTracks(session: NSV3Session) async {
+        for track in tracks where NSV3MusicCache.cachedData(for: track) == nil {
+            do {
+                let fetched = try await NSV3MusicFeed.fetchTrack(fileId: track.fileId, session: session)
+                guard NSV3Patches.sha256Hex(fetched) == track.sha256,
+                      let url = NSV3MusicCache.fileURL(for: track) else { continue }
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fetched.write(to: url, options: .atomic)
+            } catch {
+                // The selected track is already playable; retry the rest on
+                // the next launch or when the user selects that track.
+            }
         }
     }
 
@@ -3000,7 +3053,7 @@ struct NSV3MusicView: View {
                 NSV3Header(
                     eyebrow: "NS SOFTWARE",
                     title: "Música",
-                    subtitle: "NS V3 Music"
+                    subtitle: "Catálogo de Zyron"
                 )
                 playerCard
                 if music.tracks.count > 1 { trackPicker }
@@ -3077,7 +3130,7 @@ struct NSV3MusicView: View {
                         )
                     )
                     .frame(height: 210)
-                NSV3StoredMediaView(key: "musicCover", fallbackName: "NSV3Hero")
+                NSV3StoredMediaView(key: "musicCover", fallbackName: "NSV3Hero", fit: true)
                     .frame(width: 150, height: 150)
                     .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
                     .overlay(
@@ -3091,11 +3144,11 @@ struct NSV3MusicView: View {
                     .strokeBorder(Color.white.opacity(0.15), lineWidth: 1)
             )
             VStack(spacing: 4) {
-                Text("PISTA EN LA NUBE")
+                Text("MÚSICA CLOUD · ZYRON")
                     .font(.system(size: 9, weight: .semibold))
                     .tracking(1.5)
                     .foregroundStyle(.white.opacity(0.55))
-                Text(music.currentTrack?.title ?? "Música NS V3")
+                Text(music.currentTrack?.title ?? "Cargando catálogo...")
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                 Text(music.currentTrack?.subtitle ?? "Descargando desde Zyron...")
@@ -3242,15 +3295,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.25"
-    static let build = 25
+    static let version = "3.26"
+    static let build = 26
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Recorte de foto de perfil: arrastra y ajusta el zoom.",
-        "Recorte del GIF de fondo: elige la parte que quieres ver.",
-        "La posición elegida se guarda entre actualizaciones.",
-        "Foto del login y portada de Música editables.",
-        "Conectar Discord con nombre, foto y verificado."
+        "Conectar Discord con OAuth: inicio de sesión oficial y verificado real.",
+        "Opción para desconectar Discord.",
+        "Iniciar con la sesión guardada sin volver a resetear la key.",
+        "Catálogo de música en la nube con pista navideña.",
+        "Foto del login y del perfil sin zoom; recorte corregido."
     ]
 }
 
@@ -3491,6 +3544,7 @@ struct NSV3HomeView: View {
     @State private var selectedStory: NSV3HomeStory?
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.id") private var discordID = ""
+    @AppStorage("nsv3.discord.verified") private var discordVerified = false
 
     private var displayName: String {
         let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3628,7 +3682,7 @@ struct NSV3HomeView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.68)
-                    if NSV3Developers.entries.contains(where: { $0.id == discordID }) && !discordID.isEmpty {
+                    if discordVerified {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(Color(red: 0.28, green: 0.72, blue: 1.0))
@@ -3960,8 +4014,8 @@ struct NSV3GameSelectionView: View {
                 HStack {
                     Image(asset)
                         .resizable()
-                        .scaledToFill()
-                        .frame(width: 82, height: 82)
+                        .scaledToFit()
+                        .frame(width: 72, height: 72)
                         .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 23, style: .continuous)
