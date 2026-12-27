@@ -195,6 +195,21 @@ private enum NSV3Client {
         }
     }
 
+    static func fetchVariable(name: String, session: NSV3Session) async throws -> String {
+        let fields: [String: Any] = [
+            "name": name,
+            "hwid": session.hwid,
+            "hwidV2": session.hwid,
+            "sessionToken": session.token
+        ]
+        let response = try await post("/api/v1/variable", fields: fields)
+        let signed = try verify(response.json, nonce: response.nonce)
+        guard let value = signed["value"] as? String else {
+            throw NSV3Error(message: "Zyron no devolvió el aviso de actualización.")
+        }
+        return value
+    }
+
     private static func post(_ path: String, fields: [String: Any]) async throws -> (json: [String: Any], nonce: String) {
         let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         var body = fields
@@ -335,6 +350,12 @@ enum NSV3Patches {
 enum NSV3Online {
     static func ping(session: NSV3Session) async -> Bool {
         await NSV3Client.onlineCheck(session: session)
+    }
+}
+
+enum NSV3UpdateFeed {
+    static func fetchNotice(session: NSV3Session) async throws -> String {
+        try await NSV3Client.fetchVariable(name: "nsv3_update_notice", session: session)
     }
 }
 

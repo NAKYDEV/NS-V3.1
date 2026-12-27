@@ -229,6 +229,27 @@ enum SandboxAccess {
         return handle
     }
 
+    private static let persistentGrantLock = NSLock()
+    private static var persistentGrants: [String: Int64] = [:]
+
+    /// Reuses a sandbox extension for the lifetime of the process. On iOS 26
+    /// bad_query every fresh grant is a full XPC round trip; patch folders do
+    /// not change between injections, so asking again only adds delay.
+    static func grantCached(path: String) -> Int64 {
+        let clean = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+        guard backend == .badQuery || backend == .worseQuery else {
+            return grant(path: clean)
+        }
+        persistentGrantLock.lock()
+        defer { persistentGrantLock.unlock() }
+        if let existing = persistentGrants[clean], existing >= 0 {
+            return existing
+        }
+        let handle = grant(path: clean)
+        if handle >= 0 { persistentGrants[clean] = handle }
+        return handle
+    }
+
     /// Throwing variant for services that surface grant failures to the user
     /// instead of letting a negative handle cascade into a generic write error.
     static func grantOrThrow(path: String, writable: Bool = false) throws -> Int64 {

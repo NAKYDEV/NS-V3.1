@@ -4,6 +4,7 @@ import ImageIO
 import AVFoundation
 
 enum NSV3Tab: Int, CaseIterable, Identifiable {
+    case home
     case functions
     case music
     case compatibility
@@ -13,6 +14,7 @@ enum NSV3Tab: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .home: return "Inicio"
         case .functions: return "Funciones"
         case .music: return "Música"
         case .compatibility: return "Compatibilidad"
@@ -22,6 +24,7 @@ enum NSV3Tab: Int, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
+        case .home: return "house.fill"
         case .functions: return "sparkles"
         case .music: return "music.note"
         case .compatibility: return "checkmark.shield"
@@ -622,7 +625,10 @@ struct NSV3RootView: View {
     @AppStorage("nsv3.animations") private var animations = true
     @StateObject private var syncCenter = NSV3SyncCenter()
     @StateObject private var musicPlayer = NSV3MusicPlayer()
-    @State private var selectedTab: NSV3Tab = .functions
+    @StateObject private var updateCenter = NSV3UpdateCenter()
+    @StateObject private var notifications = NSV3NotificationPresenter()
+    @State private var selectedTab: NSV3Tab = .home
+    @State private var selectedGame = 0
     @State private var showUnlock = false
     @State private var autoUnlockAttempted = false
 
@@ -633,7 +639,7 @@ struct NSV3RootView: View {
     }
 
     private var ambientAnimationsEnabled: Bool {
-        animations && selectedTab == .functions
+        animations && (selectedTab == .functions || selectedTab == .home)
     }
 
     var body: some View {
@@ -649,8 +655,13 @@ struct NSV3RootView: View {
                 }
                 Group {
                     switch selectedTab {
+                    case .home:
+                        NSV3HomeView(accent: accent) { game in
+                            selectedGame = game
+                            selectedTab = .functions
+                        }
                     case .functions:
-                        NSV3FunctionsView(accent: accent)
+                        NSV3FunctionsView(accent: accent, game: $selectedGame)
                     case .music:
                         NSV3MusicView(accent: accent)
                     case .compatibility:
@@ -664,6 +675,14 @@ struct NSV3RootView: View {
             NSV3TabBar(selection: $selectedTab, accent: accent)
                 .padding(.horizontal, 22)
                 .padding(.bottom, 4)
+            if let notification = notifications.current {
+                NSV3NotificationBanner(item: notification, accent: accent)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .zIndex(99)
+            }
         }
         .preferredColorScheme(.dark)
         .onAppear {
@@ -681,9 +700,21 @@ struct NSV3RootView: View {
         }
         .task(id: auth.session?.token) {
             await syncCenter.autoSync(session: auth.session)
+            await updateCenter.check(session: auth.session)
+            if let notice = updateCenter.notice {
+                notifications.show(
+                    title: notice.title,
+                    message: "NS V3 \(notice.version) ya está disponible. Toca para ir a Discord.",
+                    style: .update,
+                    url: notice.url,
+                    duration: 7
+                )
+            }
         }
         .environmentObject(syncCenter)
         .environmentObject(musicPlayer)
+        .environmentObject(updateCenter)
+        .environmentObject(notifications)
         .fullScreenCover(isPresented: $showUnlock) {
             NavigationStack {
                 UnlockView()
@@ -748,10 +779,10 @@ struct NSV3TabBar: View {
     @Binding var selection: NSV3Tab
     let accent: Color
     @Namespace private var bubbleNamespace
-    @State private var bubbleSelection: NSV3Tab = .functions
+    @State private var bubbleSelection: NSV3Tab = .home
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(NSV3Tab.allCases) { tab in
                 Button {
                     // Only the tab bubble animates. The destination view swaps
@@ -761,9 +792,9 @@ struct NSV3TabBar: View {
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.systemImage)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                         Text(tab.title)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 9, weight: .semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.68)
                     }
@@ -872,7 +903,11 @@ struct NSV3SegmentedPicker: View {
 
 extension NSV3PatchInfo {
     var isWithAntenna: Bool {
-        title.lowercased().contains("con antena") || title == "Cuello V2"
+        title.lowercased().contains("con antena")
+    }
+
+    var isCuelloV2: Bool {
+        title == "Cuello V2"
     }
 }
 
@@ -923,9 +958,10 @@ struct NSV3FunctionsView: View {
     @EnvironmentObject private var patchStore: PatchProjectStore
     @EnvironmentObject private var auth: NSV3AuthSession
     @EnvironmentObject private var syncCenter: NSV3SyncCenter
+    @EnvironmentObject private var notifications: NSV3NotificationPresenter
     let accent: Color
+    @Binding var game: Int
 
-    @State private var game = 0
     @State private var workingID: String?
     @State private var statusMessage = ""
     @State private var activeIDs: Set<UUID> = []
@@ -950,6 +986,10 @@ struct NSV3FunctionsView: View {
                     NSV3SegmentedPicker(selection: $game, accent: accent)
                     patchGroup(title: "SIN ANTENA", patches: patches(withAntenna: false))
                     patchGroup(title: "CON ANTENA", patches: patches(withAntenna: true))
+                    let cuelloV2 = cuelloV2Patches
+                    if !cuelloV2.isEmpty {
+                        patchGroup(title: "CUELLO V2", patches: cuelloV2)
+                    }
                     statusArea
                 }
                 .padding(.horizontal, 20)
@@ -1003,8 +1043,12 @@ struct NSV3FunctionsView: View {
 
     private func patches(withAntenna: Bool) -> [NSV3PatchInfo] {
         NSV3Patches.entries.filter {
-            $0.game == game && $0.isWithAntenna == withAntenna
+            $0.game == game && !$0.isCuelloV2 && $0.isWithAntenna == withAntenna
         }
+    }
+
+    private var cuelloV2Patches: [NSV3PatchInfo] {
+        NSV3Patches.entries.filter { $0.game == game && $0.isCuelloV2 }
     }
 
     @ViewBuilder
@@ -1083,6 +1127,11 @@ struct NSV3FunctionsView: View {
                 }.value
                 activeIDs.remove(id)
                 statusMessage = "\(info.title): desactivado en \(elapsed(started))."
+                notifications.show(
+                    title: "Parche desactivado",
+                    message: "\(info.title) · \(elapsed(started))",
+                    style: .success
+                )
             } else {
                 let previous = NSV3Patches.entries.filter { other in
                     guard other.game == info.game, other.uuid != info.uuid,
@@ -1111,6 +1160,11 @@ struct NSV3FunctionsView: View {
                 }
                 activeIDs.insert(id)
                 statusMessage = "\(info.title): activado en \(elapsed(started))."
+                notifications.show(
+                    title: "Parche activado",
+                    message: "\(info.title) · \(elapsed(started))",
+                    style: .success
+                )
             }
             // The project files did not change during apply/restore. Reloading
             // all 16 .3105 packages here made the "Inyectando" overlay sit for
@@ -2312,5 +2366,565 @@ struct NSV3MusicView: View {
     private func clock(_ value: Double) -> String {
         let total = max(0, Int(value.rounded(.down)))
         return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+enum NSV3Release {
+    static let version = "3.18"
+    static let build = 18
+    static let discordURL = URL(string: "https://discord.gg/nssoftware")!
+    static let highlights: [String] = [
+        "Nuevo Inicio con Novedades e importante.",
+        "Avisos tipo notificación del iPhone al activar o desactivar un parche.",
+        "Comprobación de actualizaciones con botón directo a Discord.",
+        "Entrada para elegir FF Normal o FF MAX desde Inicio.",
+        "Cuello V2 separado en su propio grupo.",
+        "Inyección más rápida en iOS 26: permisos y rutas de contenedor reutilizados."
+    ]
+}
+
+struct NSV3UpdateNotice: Equatable {
+    let version: String
+    let build: Int
+    let title: String
+    let message: String
+    let changelog: String
+    let url: URL
+}
+
+@MainActor
+final class NSV3UpdateCenter: ObservableObject {
+    @Published private(set) var notice: NSV3UpdateNotice?
+    @Published private(set) var isChecking = false
+    @Published private(set) var lastCheckedAt: Date?
+    @Published private(set) var lastError: String?
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let number = value as? NSNumber { return number.intValue }
+        if let text = value as? String { return Int(text) }
+        return nil
+    }
+
+    func check(session: NSV3Session?) async {
+        guard let session, !isChecking else { return }
+        isChecking = true
+        defer { isChecking = false }
+        do {
+            let raw = try await NSV3UpdateFeed.fetchNotice(session: session)
+            guard let data = raw.data(using: .utf8),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw NSError(domain: "NSV3Update", code: 1, userInfo: [NSLocalizedDescriptionKey: "El aviso de Zyron no es válido."])
+            }
+            let enabled: Bool
+            if let value = json["enabled"] as? Bool { enabled = value }
+            else { enabled = (json["enabled"] as? NSNumber)?.boolValue ?? false }
+            lastCheckedAt = Date()
+            lastError = nil
+            guard enabled else { notice = nil; return }
+            let latestBuild = Self.intValue(json["latest_build"])
+                ?? Self.intValue(json["latestBuild"])
+                ?? Self.intValue(json["min_build"])
+                ?? Self.intValue(json["minimum_build"])
+                ?? 0
+            guard latestBuild > NSV3Release.build else { notice = nil; return }
+
+            let latestVersion = json["latest_version"] as? String
+                ?? json["version"] as? String
+                ?? "3.\(latestBuild)"
+            let changelog: String
+            if let value = json["changelog"] as? String { changelog = value }
+            else if let values = json["changelog"] as? [String] { changelog = values.joined(separator: "\n") }
+            else { changelog = json["changes"] as? String ?? "" }
+            let url = (json["url"] as? String).flatMap(URL.init(string:)) ?? NSV3Release.discordURL
+            notice = NSV3UpdateNotice(
+                version: latestVersion,
+                build: latestBuild,
+                title: json["title"] as? String ?? "Nueva versión disponible",
+                message: json["message"] as? String ?? "NS V3 \(latestVersion) ya está disponible.",
+                changelog: changelog,
+                url: url
+            )
+        } catch {
+            lastCheckedAt = Date()
+            lastError = error.localizedDescription
+        }
+    }
+}
+
+enum NSV3AppNotificationStyle: Equatable {
+    case success
+    case info
+    case update
+}
+
+struct NSV3AppNotification: Identifiable, Equatable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let style: NSV3AppNotificationStyle
+    let url: URL?
+
+    static func == (lhs: NSV3AppNotification, rhs: NSV3AppNotification) -> Bool { lhs.id == rhs.id }
+}
+
+@MainActor
+final class NSV3NotificationPresenter: ObservableObject {
+    @Published var current: NSV3AppNotification?
+    private var dismissTask: Task<Void, Never>?
+
+    func show(title: String, message: String, style: NSV3AppNotificationStyle, url: URL? = nil, duration: Double = 4.2) {
+        let item = NSV3AppNotification(title: title, message: message, style: style, url: url)
+        dismissTask?.cancel()
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) { current = item }
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard self?.current?.id == item.id else { return }
+                withAnimation(.easeInOut(duration: 0.2)) { self?.current = nil }
+            }
+        }
+    }
+}
+
+struct NSV3NotificationBanner: View {
+    let item: NSV3AppNotification
+    let accent: Color
+
+    private var statusTint: Color {
+        switch item.style {
+        case .success: return NSV3Theme.activeGreen
+        case .info: return accent
+        case .update: return NSV3Theme.warm
+        }
+    }
+
+    private var iconName: String {
+        switch item.style {
+        case .success: return "checkmark.circle.fill"
+        case .info: return "info.circle.fill"
+        case .update: return "arrow.down.circle.fill"
+        }
+    }
+
+    var body: some View {
+        Button {
+            if let url = item.url { UIApplication.shared.open(url) }
+        } label: {
+            HStack(spacing: 10) {
+                Image("NSV3Hero")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text("NS V3")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.56))
+                        Image(systemName: iconName)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(statusTint)
+                        Spacer(minLength: 4)
+                        Text("ahora")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.42))
+                    }
+                    Text(item.title)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(item.message)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                if item.url != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .fill(Color(red: 0.035, green: 0.035, blue: 0.085).opacity(0.58))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.54), statusTint.opacity(0.32), Color.white.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            )
+            .shadow(color: .black.opacity(0.35), radius: 18, x: 0, y: 10)
+            .shadow(color: statusTint.opacity(0.16), radius: 15, x: 0, y: 0)
+            .contentShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(item.title). \(item.message)")
+    }
+}
+
+struct NSV3HomeStory: Identifiable {
+    let id: String
+    let icon: String
+    let title: String
+    let subtitle: String
+    let detailTitle: String
+    let paragraphs: [String]
+    let bullets: [String]
+    let actionTitle: String?
+    let actionURL: URL?
+    let highlight: Bool
+}
+
+struct NSV3HomeView: View {
+    @EnvironmentObject private var updateCenter: NSV3UpdateCenter
+    let accent: Color
+    let onChooseGame: (Int) -> Void
+    @State private var selectedStory: NSV3HomeStory?
+
+    private var stories: [NSV3HomeStory] {
+        if let notice = updateCenter.notice {
+            return [
+                NSV3HomeStory(
+                    id: "updates",
+                    icon: "arrow.down.circle.fill",
+                    title: "Actualizaciones",
+                    subtitle: "Nueva versión \(notice.version) disponible",
+                    detailTitle: (notice.title.isEmpty ? "Nueva versión disponible" : notice.title) + " · \(notice.version)",
+                    paragraphs: [notice.message],
+                    bullets: notice.changelog.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
+                    actionTitle: "Ir a Discord a descargarla",
+                    actionURL: notice.url,
+                    highlight: true
+                ),
+                recordatorioStory,
+                nuevasFuncionesStory
+            ]
+        }
+        return [
+            NSV3HomeStory(
+                id: "updates",
+                icon: "arrow.down.circle.fill",
+                title: "Actualizaciones",
+                subtitle: "NS V3 \(NSV3Release.version) · al día",
+                detailTitle: "Novedades de NS V3 \(NSV3Release.version)",
+                paragraphs: ["Tienes la última versión instalada. Cuando haya una nueva, saldrá aquí y te avisaremos."],
+                bullets: NSV3Release.highlights,
+                actionTitle: nil,
+                actionURL: nil,
+                highlight: false
+            ),
+            recordatorioStory,
+            nuevasFuncionesStory
+        ]
+    }
+
+    private var recordatorioStory: NSV3HomeStory {
+        NSV3HomeStory(
+            id: "reminder",
+            icon: "exclamationmark.triangle.fill",
+            title: "Recordatorio importante",
+            subtitle: "Haz clic aquí para ver el tutorial",
+            detailTitle: "Recordatorio importante",
+            paragraphs: [
+                "Mantén NS V3 abierta mientras inyecta o restaura un parche.",
+                "Si aparece un error al cambiar de parche, no reinstales el juego: conserva el mensaje para revisarlo.",
+                "Elige el juego correcto, FF Normal o FF MAX, antes de activar una función.",
+                "No compartas tu licencia: está asociada a tu dispositivo."
+            ],
+            bullets: [],
+            actionTitle: nil,
+            actionURL: nil,
+            highlight: false
+        )
+    }
+
+    private var nuevasFuncionesStory: NSV3HomeStory {
+        NSV3HomeStory(
+            id: "new",
+            icon: "sparkles",
+            title: "Nuevas funciones",
+            subtitle: "Lo último añadido a NS V3",
+            detailTitle: "Nuevas funciones · v\(NSV3Release.version)",
+            paragraphs: ["Estos son los cambios incluidos en esta actualización."],
+            bullets: NSV3Release.highlights,
+            actionTitle: nil,
+            actionURL: nil,
+            highlight: false
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 13) {
+                NSV3Header(
+                    eyebrow: "NS SOFTWARE",
+                    title: "Inicio",
+                    subtitle: "Novedades y estado de NS V3"
+                )
+                welcomeCard
+                sectionLabel("ELEGIR JUEGO", trailing: "ENTRAR A FUNCIONES")
+                HStack(spacing: 9) {
+                    gameButton(title: "FF Normal", subtitle: "Free Fire normal", index: 0)
+                    gameButton(title: "FF MAX", subtitle: "Free Fire MAX", index: 1)
+                }
+                sectionLabel("NOVEDADES E IMPORTANTE", trailing: "NS V3")
+                VStack(spacing: 7) {
+                    ForEach(stories) { story in
+                        storyRow(story)
+                    }
+                }
+                if let error = updateCenter.lastError {
+                    Text("No se pudo comprobar si hay actualizaciones: \(error)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .padding(.horizontal, 3)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 120)
+        }
+        .scrollIndicators(.hidden)
+        .sheet(item: $selectedStory) { story in
+            NSV3HomeStorySheet(story: story, accent: accent)
+        }
+    }
+
+    private var welcomeCard: some View {
+        HStack(spacing: 12) {
+            Image("NSV3Hero")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 62, height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+                )
+                .shadow(color: accent.opacity(0.4), radius: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("BIENVENIDO A")
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(1.5)
+                    .foregroundStyle(.white.opacity(0.55))
+                Text("NS V3")
+                    .font(.system(size: 25, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("Versión \(NSV3Release.version) · NS SOFTWARE")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            Spacer(minLength: 4)
+            if updateCenter.notice != nil {
+                Text("NUEVA")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(NSV3Theme.warm)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(NSV3Theme.warm.opacity(0.14)))
+                    .overlay(Capsule().strokeBorder(NSV3Theme.warm.opacity(0.35), lineWidth: 0.7))
+            }
+        }
+        .padding(13)
+        .nsv3Glass(radius: 25)
+    }
+
+    private func sectionLabel(_ title: String, trailing: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.4)
+                .foregroundStyle(.white.opacity(0.52))
+            Spacer()
+            Text(trailing)
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.2)
+                .foregroundStyle(.white.opacity(0.40))
+        }
+        .padding(.horizontal, 3)
+        .padding(.top, 4)
+    }
+
+    private func gameButton(title: String, subtitle: String, index: Int) -> some View {
+        Button {
+            onChooseGame(index)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: index == 0 ? "flame.fill" : "bolt.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(subtitle)
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(.white.opacity(0.52))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 2)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.42))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 53)
+            .contentShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 19)
+    }
+
+    private func storyRow(_ story: NSV3HomeStory) -> some View {
+        Button {
+            selectedStory = story
+        } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill((story.highlight ? NSV3Theme.warm : accent).opacity(0.16))
+                    Image(systemName: story.icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(story.highlight ? NSV3Theme.warm : accent)
+                }
+                .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(story.title)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(story.subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.54))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.40))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 22)
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(story.highlight ? NSV3Theme.warm.opacity(0.48) : Color.clear, lineWidth: 1)
+        )
+    }
+}
+
+struct NSV3HomeStorySheet: View {
+    let story: NSV3HomeStory
+    let accent: Color
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        Image(systemName: story.icon)
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .frame(width: 40, height: 40)
+                            .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                        Text("NOVEDAD")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(2)
+                            .foregroundStyle(.white.opacity(0.52))
+                    }
+                    Text(story.detailTitle)
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text(story.subtitle)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.58))
+                    Rectangle()
+                        .fill(Color.white.opacity(0.12))
+                        .frame(height: 1)
+                    ForEach(Array(story.paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                        Text(paragraph)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !story.bullets.isEmpty {
+                        VStack(alignment: .leading, spacing: 9) {
+                            ForEach(Array(story.bullets.enumerated()), id: \.offset) { _, bullet in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Circle()
+                                        .fill(accent)
+                                        .frame(width: 5, height: 5)
+                                        .padding(.top, 6)
+                                    Text(bullet)
+                                        .font(.system(size: 13.5))
+                                        .foregroundStyle(.white.opacity(0.82))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    if let url = story.actionURL {
+                        Link(destination: url) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.up.right.square.fill")
+                                Text(story.actionTitle ?? "Abrir")
+                                    .font(.system(size: 14, weight: .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(
+                                LinearGradient(
+                                    colors: [accent, accent.opacity(0.62)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(NSV3PressStyle())
+                        .padding(.top, 6)
+                    }
+                }
+                .padding(20)
+            }
+            .scrollIndicators(.hidden)
+            .background(Color(red: 0.035, green: 0.035, blue: 0.07))
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Cerrar") { dismiss() }
+                        .foregroundStyle(accent)
+                }
+            }
+            .navigationTitle("Novedad")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
     }
 }

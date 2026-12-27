@@ -278,18 +278,13 @@ enum PatchTransaction {
             throw PatchPackageError.applyFailed
         }
 
-        var targetGrants: [Int64] = []
         var directoryGrants: [String: Int64] = [:]
         @discardableResult
         func grantParentDirectory(_ directory: String) -> Int64 {
             if let cached = directoryGrants[directory] { return cached }
-            let handle = ContainerStore.grantContainerAccess(directory)
+            let handle = SandboxAccess.grantCached(path: directory)
             directoryGrants[directory] = handle
-            if handle >= 0 { targetGrants.append(handle) }
             return handle
-        }
-        defer {
-            for grant in targetGrants { SandboxAccess.release(grant) }
         }
 
         do {

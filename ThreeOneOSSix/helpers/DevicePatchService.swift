@@ -124,25 +124,42 @@ enum DevicePatchService {
         project.allBundleIdentifiers
     }
 
+    private static let containerPathLock = NSLock()
+    private static var containerPaths: [String: String] = [:]
+
+    /// The data-container UUID does not change during an app session. Avoid
+    /// repeating container discovery (which can fall back to a slow inode scan
+    /// on iOS 26) every time a patch is activated or removed.
+    private static func cachedContainerPath(for bundleID: String) -> String? {
+        containerPathLock.lock()
+        let cached = containerPaths[bundleID]
+        containerPathLock.unlock()
+        if let cached, ContainerStore.isApplicationContainerPath(cached),
+           FileManager.default.fileExists(atPath: cached) {
+            return cached
+        }
+        guard let path = ContainerStore.resolveAppContainerPath(bundleID: bundleID),
+              ContainerStore.isApplicationContainerPath(path) else { return nil }
+        containerPathLock.lock()
+        containerPaths[bundleID] = path
+        containerPathLock.unlock()
+        return path
+    }
+
     private static func withResolvedContainers<T>(
         bundleIDs: [String],
         operation: ([String: URL]) throws -> T
     ) throws -> T {
         var roots: [String: URL] = [:]
-        var grants: [Int64] = []
-        defer {
-            for grant in grants { SandboxAccess.release(grant) }
-        }
 
         for bundleID in bundleIDs {
-            guard let path = ContainerStore.resolveAppContainerPath(bundleID: bundleID),
-                  ContainerStore.isApplicationContainerPath(path) else {
+            guard let path = cachedContainerPath(for: bundleID) else {
                 throw PatchPackageError.targetAppUnavailable(bundleID)
             }
-            // Keep the token for the whole transaction; a release before the
-            // copy/restore would revoke it on bad_query.
-            let grant = ContainerStore.grantContainerAccess(path)
-            if grant >= 0 { grants.append(grant) }
+            // Reuse the extension handle across operations. On bad_query a
+            // fresh grant is an XPC round trip; releasing it after each apply
+            // made the next apply/restore pay that cost again.
+            _ = SandboxAccess.grantCached(path: path)
             roots[bundleID] = PatchPathValidator.canonicalFileURL(URL(fileURLWithPath: path, isDirectory: true))
         }
         return try operation(roots)
