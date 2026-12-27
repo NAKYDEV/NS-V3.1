@@ -878,6 +878,7 @@ struct NSV3RootView: View {
                 )
             }
             await syncCenter.autoSync(session: auth.session)
+            await musicPlayer.loadCloud(session: auth.session)
         }
         .environmentObject(syncCenter)
         .environmentObject(musicPlayer)
@@ -2501,6 +2502,32 @@ struct NSV3SettingsView: View {
 
 }
 
+struct NSV3MusicTrack: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let fileId: String
+    let sha256: String
+    let bytes: Int
+}
+
+enum NSV3MusicCache {
+    static var directoryURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("NSV3Music", isDirectory: true)
+    }
+
+    static func fileURL(for track: NSV3MusicTrack) -> URL? {
+        directoryURL?.appendingPathComponent("\(track.id).mp3")
+    }
+
+    static func cachedData(for track: NSV3MusicTrack) -> Data? {
+        guard let url = fileURL(for: track), let data = try? Data(contentsOf: url),
+              NSV3Patches.sha256Hex(data) == track.sha256 else { return nil }
+        return data
+    }
+}
+
 @MainActor
 final class NSV3MusicPlayer: NSObject, ObservableObject {
     @Published private(set) var isPlaying = false
@@ -2508,33 +2535,99 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var errorMessage: String?
+    @Published private(set) var tracks: [NSV3MusicTrack] = []
+    @Published private(set) var currentTrackID = ""
+    @Published private(set) var isLoadingTrack = false
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
 
-    override init() {
-        super.init()
-        prepare()
+    var currentTrack: NSV3MusicTrack? {
+        tracks.first(where: { $0.id == currentTrackID })
     }
 
-    func prepare() {
-        guard let asset = NSDataAsset(name: "NSV3Music"), !asset.data.isEmpty else {
-            isAvailable = false
-            errorMessage = "No se encontró la pista incluida."
-            return
-        }
+    override init() {
+        super.init()
+    }
+
+    func loadCloud(session: NSV3Session?) async {
+        guard let session else { return }
         do {
-            let audio = try AVAudioPlayer(data: asset.data)
+            let raw = try await NSV3MusicFeed.fetchManifest(session: session)
+            guard let data = raw.data(using: .utf8),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rawTracks = json["tracks"] as? [[String: Any]] else {
+                throw NSError(domain: "NSV3Music", code: 1, userInfo: [NSLocalizedDescriptionKey: "El manifiesto de música no es válido."])
+            }
+            let parsed: [NSV3MusicTrack] = rawTracks.compactMap { item in
+                guard let id = item["id"] as? String,
+                      let fileId = item["fileId"] as? String,
+                      let sha256 = item["sha256"] as? String else { return nil }
+                let bytes = (item["bytes"] as? NSNumber)?.intValue ?? 0
+                return NSV3MusicTrack(
+                    id: id,
+                    title: item["title"] as? String ?? id,
+                    subtitle: item["subtitle"] as? String ?? "",
+                    fileId: fileId,
+                    sha256: sha256,
+                    bytes: bytes
+                )
+            }
+            guard !parsed.isEmpty else {
+                throw NSError(domain: "NSV3Music", code: 2, userInfo: [NSLocalizedDescriptionKey: "No hay pistas disponibles."])
+            }
+            tracks = parsed
+            let saved = UserDefaults.standard.string(forKey: "nsv3.music.trackID")
+            let remoteDefault = json["defaultTrackId"] as? String
+            let chosen = parsed.first(where: { $0.id == saved })
+                ?? parsed.first(where: { $0.id == remoteDefault })
+                ?? parsed[0]
+            await load(track: chosen, session: session, autoPlay: false)
+            startIfAutoplay()
+        } catch {
+            errorMessage = "No se pudo cargar la música desde Zyron: \(error.localizedDescription)"
+        }
+    }
+
+    func selectTrack(id: String, session: NSV3Session?) async {
+        guard let track = tracks.first(where: { $0.id == id }) else { return }
+        let shouldContinuePlaying = isPlaying
+        await load(track: track, session: session, autoPlay: shouldContinuePlaying)
+    }
+
+    private func load(track: NSV3MusicTrack, session: NSV3Session?, autoPlay: Bool) async {
+        isLoadingTrack = true
+        defer { isLoadingTrack = false }
+        do {
+            var data = NSV3MusicCache.cachedData(for: track)
+            if data == nil {
+                guard let session else { return }
+                let fetched = try await NSV3MusicFeed.fetchTrack(fileId: track.fileId, session: session)
+                guard NSV3Patches.sha256Hex(fetched) == track.sha256 else {
+                    throw NSError(domain: "NSV3Music", code: 3, userInfo: [NSLocalizedDescriptionKey: "La pista descargada no coincide."])
+                }
+                guard let url = NSV3MusicCache.fileURL(for: track) else { return }
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fetched.write(to: url, options: .atomic)
+                data = fetched
+            }
+            guard let audioData = data else { return }
+            let audio = try AVAudioPlayer(data: audioData)
             audio.numberOfLoops = -1
             audio.volume = 0.72
             audio.prepareToPlay()
+            player?.stop()
+            stopTimer()
             player = audio
+            currentTrackID = track.id
             duration = audio.duration
             elapsed = 0
             isAvailable = true
+            isPlaying = false
             errorMessage = nil
+            UserDefaults.standard.set(track.id, forKey: "nsv3.music.trackID")
+            if autoPlay { play() }
         } catch {
-            isAvailable = false
             errorMessage = "No se pudo cargar la música: \(error.localizedDescription)"
         }
     }
@@ -2611,6 +2704,7 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
 
 struct NSV3MusicView: View {
     @EnvironmentObject private var music: NSV3MusicPlayer
+    @EnvironmentObject private var auth: NSV3AuthSession
     @AppStorage("nsv3.music.autoplay") private var autoplay = true
     let accent: Color
 
@@ -2623,6 +2717,7 @@ struct NSV3MusicView: View {
                     subtitle: "NS V3 Music"
                 )
                 playerCard
+                if music.tracks.count > 1 { trackPicker }
                 HStack(spacing: 10) {
                     Image(systemName: "play.circle.fill")
                         .font(.system(size: 20, weight: .semibold))
@@ -2680,14 +2775,14 @@ struct NSV3MusicView: View {
                     .strokeBorder(Color.white.opacity(0.15), lineWidth: 1)
             )
             VStack(spacing: 4) {
-                Text("PISTA INCLUIDA")
+                Text("PISTA EN LA NUBE")
                     .font(.system(size: 9, weight: .semibold))
                     .tracking(1.5)
                     .foregroundStyle(.white.opacity(0.55))
-                Text("NS V3 Music")
+                Text(music.currentTrack?.title ?? "Música NS V3")
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Música de fondo NS SOFTWARE")
+                Text(music.currentTrack?.subtitle ?? "Descargando desde Zyron...")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.58))
             }
@@ -2695,7 +2790,7 @@ struct NSV3MusicView: View {
                 Circle()
                     .fill(music.isPlaying ? NSV3Theme.mint : Color.white.opacity(0.35))
                     .frame(width: 7, height: 7)
-                Text(music.isPlaying ? "Reproduciendo en bucle" : (music.isAvailable ? "En pausa" : "Pista no disponible"))
+                Text(music.isLoadingTrack ? "Cargando pista..." : (music.isPlaying ? "Reproduciendo en bucle" : (music.isAvailable ? "En pausa" : "Pista no disponible")))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.76))
                 Spacer()
@@ -2769,6 +2864,39 @@ struct NSV3MusicView: View {
         .nsv3Glass(radius: 28)
     }
 
+    private var trackPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(music.tracks) { track in
+                    Button {
+                        Task { await music.selectTrack(id: track.id, session: auth.session) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.title)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                            Text(track.subtitle)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.white.opacity(0.52))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .fill(track.id == music.currentTrackID ? accent.opacity(0.55) : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .strokeBorder(Color.white.opacity(track.id == music.currentTrackID ? 0.38 : 0.12), lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                }
+            }
+        }
+    }
+
     private var noteCard: some View {
         HStack(spacing: 10) {
             NSV3IconBadge(text: "MP", accent: accent)
@@ -2780,7 +2908,7 @@ struct NSV3MusicView: View {
                 Text("La música sigue sonando mientras cambias de pestaña.")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.88))
-                Text("Pista tomada de NS V2 · control total desde este panel")
+                Text("Se descarga de Zyron al iniciar · elige la pista desde aquí")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.white.opacity(0.50))
             }
@@ -2798,15 +2926,14 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.21"
-    static let build = 21
+    static let version = "3.22"
+    static let build = 22
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Notificaciones tipo iPhone más transparentes, adaptables y deslizables hacia arriba.",
-        "Nuevas instrucciones paso a paso para activar y quitar un parche.",
-        "Foto de Discord del desarrollador corregida.",
-        "Se mantiene el juego elegido al minimizar NS V3.",
-        "Tarjeta DEVS limpia, sin créditos externos."
+        "La música ya se descarga desde Zyron al iniciar la app.",
+        "Dos pistas disponibles con selector y comienzo automático configurable.",
+        "El nombre y la foto de perfil siguen guardados al actualizar.",
+        "Notificaciones más transparentes y adaptables."
     ]
 }
 

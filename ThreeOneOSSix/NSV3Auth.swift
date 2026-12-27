@@ -173,7 +173,7 @@ private enum NSV3Client {
             "hwidV2": session.hwid,
             "sessionToken": session.token
         ]
-        let response = try await post("/api/v1/file", fields: fields)
+        let response = try await post("/api/v1/file", fields: fields, timeout: 90)
         let signed = try verify(response.json, nonce: response.nonce)
         guard let value = signed["contentB64"] as? String,
               let data = Data(base64Encoded: value) else {
@@ -210,7 +210,7 @@ private enum NSV3Client {
         return value
     }
 
-    private static func post(_ path: String, fields: [String: Any]) async throws -> (json: [String: Any], nonce: String) {
+    private static func post(_ path: String, fields: [String: Any], timeout: TimeInterval = 15) async throws -> (json: [String: Any], nonce: String) {
         let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         var body = fields
         body["requestNonce"] = nonce
@@ -219,7 +219,7 @@ private enum NSV3Client {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 15
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(appKey, forHTTPHeaderField: "X-App-Key")
@@ -356,6 +356,16 @@ enum NSV3Online {
 enum NSV3UpdateFeed {
     static func fetchNotice(session: NSV3Session) async throws -> String {
         try await NSV3Client.fetchVariable(name: "nsv3_update_notice", session: session)
+    }
+}
+
+enum NSV3MusicFeed {
+    static func fetchManifest(session: NSV3Session) async throws -> String {
+        try await NSV3Client.fetchVariable(name: "nsv3_music_manifest", session: session)
+    }
+
+    static func fetchTrack(fileId: String, session: NSV3Session) async throws -> Data {
+        try await NSV3Client.fetchFile(fileId: fileId, session: session)
     }
 }
 
