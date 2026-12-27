@@ -628,7 +628,8 @@ struct NSV3RootView: View {
     @StateObject private var updateCenter = NSV3UpdateCenter()
     @StateObject private var notifications = NSV3NotificationPresenter()
     @State private var selectedTab: NSV3Tab = .home
-    @State private var selectedGame = 0
+    @State private var selectedGame: Int?
+    @State private var showGamePicker = false
     @State private var showUnlock = false
     @State private var autoUnlockAttempted = false
 
@@ -656,12 +657,17 @@ struct NSV3RootView: View {
                 Group {
                     switch selectedTab {
                     case .home:
-                        NSV3HomeView(accent: accent) { game in
-                            selectedGame = game
-                            selectedTab = .functions
-                        }
+                        NSV3HomeView(
+                            accent: accent,
+                            selectedGame: selectedGame,
+                            onOpenGamePicker: { showGamePicker = true }
+                        )
                     case .functions:
-                        NSV3FunctionsView(accent: accent, game: $selectedGame)
+                        if let game = selectedGame {
+                            NSV3FunctionsView(accent: accent, game: game)
+                        } else {
+                            NSV3GameRequiredView(accent: accent) { showGamePicker = true }
+                        }
                     case .music:
                         NSV3MusicView(accent: accent)
                     case .compatibility:
@@ -672,7 +678,18 @@ struct NSV3RootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            NSV3TabBar(selection: $selectedTab, accent: accent)
+            NSV3TabBar(
+                selection: $selectedTab,
+                accent: accent,
+                canSelect: { $0 != .functions || selectedGame != nil },
+                onDenied: { _ in
+                    notifications.show(
+                        title: "Elige tu juego",
+                        message: "Ve a Inicio y selecciona FF Normal o FF MAX para desbloquear Funciones.",
+                        style: .info
+                    )
+                }
+            )
                 .padding(.horizontal, 22)
                 .padding(.bottom, 4)
             if let notification = notifications.current {
@@ -699,9 +716,8 @@ struct NSV3RootView: View {
             }
         }
         .task(id: auth.session?.token) {
-            await syncCenter.autoSync(session: auth.session)
             await updateCenter.check(session: auth.session)
-            if let notice = updateCenter.notice {
+            if let notice = updateCenter.notice, notifications.current == nil {
                 notifications.show(
                     title: notice.title,
                     message: "NS V3 \(notice.version) ya está disponible. Toca para ir a Discord.",
@@ -710,6 +726,7 @@ struct NSV3RootView: View {
                     duration: 7
                 )
             }
+            await syncCenter.autoSync(session: auth.session)
         }
         .environmentObject(syncCenter)
         .environmentObject(musicPlayer)
@@ -726,6 +743,16 @@ struct NSV3RootView: View {
             }
             .environmentObject(appState)
             .environment(\.appLanguage, language)
+        }
+        .fullScreenCover(isPresented: $showGamePicker) {
+            NSV3GameSelectionView(
+                accent: accent,
+                selectedGame: selectedGame,
+                onSelect: { game in
+                    selectedGame = game
+                    showGamePicker = false
+                }
+            )
         }
         .onDisappear {
             musicPlayer.pause()
@@ -778,6 +805,8 @@ struct NSV3RootView: View {
 struct NSV3TabBar: View {
     @Binding var selection: NSV3Tab
     let accent: Color
+    var canSelect: (NSV3Tab) -> Bool = { _ in true }
+    var onDenied: (NSV3Tab) -> Void = { _ in }
     @Namespace private var bubbleNamespace
     @State private var bubbleSelection: NSV3Tab = .home
 
@@ -785,6 +814,10 @@ struct NSV3TabBar: View {
         HStack(spacing: 2) {
             ForEach(NSV3Tab.allCases) { tab in
                 Button {
+                    guard canSelect(tab) else {
+                        onDenied(tab)
+                        return
+                    }
                     // Only the tab bubble animates. The destination view swaps
                     // immediately instead of re-animating the whole app.
                     bubbleSelection = tab
@@ -911,6 +944,37 @@ extension NSV3PatchInfo {
     }
 }
 
+enum NSV3PatchCategory: String, CaseIterable, Identifiable {
+    case aimbot
+    case aimbotWithAntenna
+    case cuelloV2
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .aimbot: return "Aimbots"
+        case .aimbotWithAntenna: return "Aimbots con antena"
+        case .cuelloV2: return "Cuello V2"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .aimbot: return "scope"
+        case .aimbotWithAntenna: return "antenna.radiowaves.left.and.right"
+        case .cuelloV2: return "sparkles"
+        }
+    }
+}
+
+extension NSV3PatchInfo {
+    var patchCategory: NSV3PatchCategory {
+        if isCuelloV2 { return .cuelloV2 }
+        return isWithAntenna ? .aimbotWithAntenna : .aimbot
+    }
+}
+
 struct NSV3PatchCard: View {
     let title: String
     let isOn: Bool
@@ -960,12 +1024,13 @@ struct NSV3FunctionsView: View {
     @EnvironmentObject private var syncCenter: NSV3SyncCenter
     @EnvironmentObject private var notifications: NSV3NotificationPresenter
     let accent: Color
-    @Binding var game: Int
+    let game: Int
 
     @State private var workingID: String?
     @State private var statusMessage = ""
     @State private var activeIDs: Set<UUID> = []
     @State private var operation: NSV3PatchOperation?
+    @State private var category: NSV3PatchCategory = .aimbot
 
     private let columns = [
         GridItem(.flexible(), spacing: 8),
@@ -983,13 +1048,8 @@ struct NSV3FunctionsView: View {
                         title: "Funciones",
                         subtitle: "Elige y activa tus parches"
                     )
-                    NSV3SegmentedPicker(selection: $game, accent: accent)
-                    patchGroup(title: "SIN ANTENA", patches: patches(withAntenna: false))
-                    patchGroup(title: "CON ANTENA", patches: patches(withAntenna: true))
-                    let cuelloV2 = cuelloV2Patches
-                    if !cuelloV2.isEmpty {
-                        patchGroup(title: "CUELLO V2", patches: cuelloV2)
-                    }
+                    categoryPicker
+                    patchGroup(title: category.title.uppercased(), patches: patches(in: category))
                     statusArea
                 }
                 .padding(.horizontal, 20)
@@ -1041,14 +1101,54 @@ struct NSV3FunctionsView: View {
         .padding(.top, 4)
     }
 
-    private func patches(withAntenna: Bool) -> [NSV3PatchInfo] {
-        NSV3Patches.entries.filter {
-            $0.game == game && !$0.isCuelloV2 && $0.isWithAntenna == withAntenna
-        }
+    private var availableCategories: [NSV3PatchCategory] {
+        NSV3PatchCategory.allCases.filter { !patches(in: $0).isEmpty }
     }
 
-    private var cuelloV2Patches: [NSV3PatchInfo] {
-        NSV3Patches.entries.filter { $0.game == game && $0.isCuelloV2 }
+    private func patches(in category: NSV3PatchCategory) -> [NSV3PatchInfo] {
+        NSV3Patches.entries.filter { $0.game == game && $0.patchCategory == category }
+    }
+
+    private var categoryPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(availableCategories) { item in
+                    Button {
+                        category = item
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(item.title)
+                                .font(.system(size: 12.5, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(category == item ? Color.white : Color.white.opacity(0.58))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .background {
+                            if category == item {
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [accent.opacity(0.76), accent.opacity(0.38)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .shadow(color: accent.opacity(0.35), radius: 10)
+                            } else {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.055))
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7))
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 1)
+        }
     }
 
     @ViewBuilder
@@ -2370,15 +2470,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.18"
-    static let build = 18
+    static let version = "3.19"
+    static let build = 19
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Nuevo Inicio con Novedades e importante.",
+        "Inicio con selección de juego obligatoria antes de entrar a Funciones.",
+        "Ventana grande para elegir FF Normal o FF MAX.",
+        "Funciones con categorías: Aimbots, Aimbots con antena y Cuello V2.",
         "Avisos tipo notificación del iPhone al activar o desactivar un parche.",
         "Comprobación de actualizaciones con botón directo a Discord.",
-        "Entrada para elegir FF Normal o FF MAX desde Inicio.",
-        "Cuello V2 separado en su propio grupo.",
         "Inyección más rápida en iOS 26: permisos y rutas de contenedor reutilizados."
     ]
 }
@@ -2593,7 +2693,8 @@ struct NSV3HomeStory: Identifiable {
 struct NSV3HomeView: View {
     @EnvironmentObject private var updateCenter: NSV3UpdateCenter
     let accent: Color
-    let onChooseGame: (Int) -> Void
+    let selectedGame: Int?
+    let onOpenGamePicker: () -> Void
     @State private var selectedStory: NSV3HomeStory?
 
     private var stories: [NSV3HomeStory] {
@@ -2670,24 +2771,17 @@ struct NSV3HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
+            VStack(alignment: .leading, spacing: 12) {
                 NSV3Header(
                     eyebrow: "NS SOFTWARE",
                     title: "Inicio",
                     subtitle: "Novedades y estado de NS V3"
                 )
-                welcomeCard
-                sectionLabel("ELEGIR JUEGO", trailing: "ENTRAR A FUNCIONES")
-                HStack(spacing: 9) {
-                    gameButton(title: "FF Normal", subtitle: "Free Fire normal", index: 0)
-                    gameButton(title: "FF MAX", subtitle: "Free Fire MAX", index: 1)
-                }
+                welcomeStrip
+                sectionLabel("JUEGO", trailing: selectedGame == nil ? "NECESARIO PARA FUNCIONES" : "ACTIVO")
+                gameSelectorCard
                 sectionLabel("NOVEDADES E IMPORTANTE", trailing: "NS V3")
-                VStack(spacing: 7) {
-                    ForEach(stories) { story in
-                        storyRow(story)
-                    }
-                }
+                newsPanel
                 if let error = updateCenter.lastError {
                     Text("No se pudo comprobar si hay actualizaciones: \(error)")
                         .font(.system(size: 10))
@@ -2705,28 +2799,24 @@ struct NSV3HomeView: View {
         }
     }
 
-    private var welcomeCard: some View {
-        HStack(spacing: 12) {
+    private var welcomeStrip: some View {
+        HStack(spacing: 10) {
             Image("NSV3Hero")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 62, height: 62)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(width: 45, height: 45)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8)
                 )
-                .shadow(color: accent.opacity(0.4), radius: 16)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("BIENVENIDO A")
+            VStack(alignment: .leading, spacing: 1) {
+                Text("BIENVENIDO A NS V3")
                     .font(.system(size: 9, weight: .semibold))
-                    .tracking(1.5)
+                    .tracking(1.30)
                     .foregroundStyle(.white.opacity(0.55))
-                Text("NS V3")
-                    .font(.system(size: 25, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
                 Text("Versión \(NSV3Release.version) · NS SOFTWARE")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.55))
             }
             Spacer(minLength: 4)
@@ -2740,8 +2830,8 @@ struct NSV3HomeView: View {
                     .overlay(Capsule().strokeBorder(NSV3Theme.warm.opacity(0.35), lineWidth: 0.7))
             }
         }
-        .padding(13)
-        .nsv3Glass(radius: 25)
+        .padding(.horizontal, 3)
+        .padding(.top, 1)
     }
 
     private func sectionLabel(_ title: String, trailing: String) -> some View {
@@ -2760,36 +2850,58 @@ struct NSV3HomeView: View {
         .padding(.top, 4)
     }
 
-    private func gameButton(title: String, subtitle: String, index: Int) -> some View {
-        Button {
-            onChooseGame(index)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: index == 0 ? "flame.fill" : "bolt.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(accent)
+    private var gameSelectorCard: some View {
+        Button(action: onOpenGamePicker) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(accent.opacity(0.20))
+                    Image(systemName: selectedGame == nil ? "gamecontroller.fill" : (selectedGame == 0 ? "flame.fill" : "bolt.fill"))
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+                .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .bold))
+                    Text(selectedGame == nil ? "Elige tu juego" : (selectedGame == 0 ? "FF Normal" : "FF MAX"))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.white)
-                    Text(subtitle)
-                        .font(.system(size: 8.5))
+                    Text(selectedGame == nil ? "Toca para escoger FF Normal o FF MAX" : "Juego seleccionado · toca para cambiar")
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.52))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.72)
                 }
-                Spacer(minLength: 2)
+                Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.42))
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(accent.opacity(0.80))
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, minHeight: 53)
-            .contentShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 74)
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .buttonStyle(NSV3PressStyle())
-        .nsv3Glass(radius: 19)
+        .nsv3Glass(radius: 24)
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(selectedGame == nil ? accent.opacity(0.42) : Color.clear, lineWidth: 1)
+        )
+    }
+
+    private var newsPanel: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(stories.enumerated()), id: \.element.id) { index, story in
+                storyRow(story)
+                if index < stories.count - 1 {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.08))
+                        .frame(height: 0.7)
+                        .padding(.leading, 60)
+                }
+            }
+        }
+        .nsv3Glass(radius: 24)
     }
 
     private func storyRow(_ story: NSV3HomeStory) -> some View {
@@ -2820,15 +2932,14 @@ struct NSV3HomeView: View {
                     .foregroundStyle(.white.opacity(0.40))
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 60)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 58)
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
         .buttonStyle(NSV3PressStyle())
-        .nsv3Glass(radius: 22)
-        .overlay(
+        .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(story.highlight ? NSV3Theme.warm.opacity(0.48) : Color.clear, lineWidth: 1)
+                .fill(story.highlight ? NSV3Theme.warm.opacity(0.055) : Color.clear)
         )
     }
 }
@@ -2926,5 +3037,188 @@ struct NSV3HomeStorySheet: View {
         }
         .presentationDetents([.medium, .large])
         .preferredColorScheme(.dark)
+    }
+}
+
+struct NSV3GameSelectionView: View {
+    let accent: Color
+    let selectedGame: Int?
+    let onSelect: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            NSV3AmbientBackground(accent: accent, animated: true)
+                .ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("NS SOFTWARE")
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(1.7)
+                                .foregroundStyle(.white.opacity(0.52))
+                            Text("Elige tu juego")
+                                .font(.system(size: 37, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("Selecciona qué Free Fire vas a usar para desbloquear Funciones.")
+                                .font(.system(size: 14))
+                                .foregroundStyle(.white.opacity(0.58))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .frame(width: 38, height: 38)
+                                .background(.white.opacity(0.10), in: Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Cerrar")
+                    }
+                    .padding(.top, 8)
+
+                    gameCard(title: "FF Normal", subtitle: "Free Fire", detail: "La versión normal del juego", index: 0, symbol: "flame.fill")
+                    gameCard(title: "FF MAX", subtitle: "Free Fire MAX", detail: "La versión MAX del juego", index: 1, symbol: "bolt.fill")
+
+                    HStack(spacing: 7) {
+                        Image(systemName: "lock.open.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(accent)
+                        Text("Sin elegir un juego, Funciones queda bloqueado. Puedes cambiarlo cuando quieras desde Inicio.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 3)
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 34)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func gameCard(title: String, subtitle: String, detail: String, index: Int, symbol: String) -> some View {
+        let isSelected = selectedGame == index
+        return Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onSelect(index)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(accent.opacity(0.22))
+                        Image(systemName: symbol)
+                            .font(.system(size: 29, weight: .bold))
+                            .foregroundStyle(accent)
+                    }
+                    .frame(width: 68, height: 68)
+                    Spacer()
+                    HStack(spacing: 5) {
+                        if isSelected { Image(systemName: "checkmark.circle.fill") }
+                        Text(isSelected ? "ELEGIDO" : "ELEGIR")
+                    }
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(isSelected ? accent : .white.opacity(0.52))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(isSelected ? accent.opacity(0.18) : Color.white.opacity(0.06)))
+                    .overlay(Capsule().strokeBorder(isSelected ? accent.opacity(0.45) : Color.white.opacity(0.10), lineWidth: 0.7))
+                }
+                Spacer(minLength: 22)
+                Text(subtitle.uppercased())
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(1.7)
+                    .foregroundStyle(accent.opacity(0.85))
+                Text(title)
+                    .font(.system(size: 33, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text(detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.52))
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, minHeight: 219, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 29, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [accent.opacity(0.20), accent.opacity(0.055), Color.white.opacity(0.025)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 29, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 29, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isSelected ? [accent.opacity(0.95), accent.opacity(0.45)] : [Color.white.opacity(0.38), Color.white.opacity(0.09)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: isSelected ? 1.4 : 0.8
+                    )
+            )
+            .shadow(color: isSelected ? accent.opacity(0.30) : Color.black.opacity(0.2), radius: 20, y: 9)
+            .contentShape(RoundedRectangle(cornerRadius: 29, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .accessibilityLabel("\(title). \(detail)")
+    }
+}
+
+struct NSV3GameRequiredView: View {
+    let accent: Color
+    let onChoose: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                NSV3Header(
+                    eyebrow: "NS SOFTWARE",
+                    title: "Funciones",
+                    subtitle: "Primero elige tu juego"
+                )
+                VStack(spacing: 12) {
+                    Image(systemName: "gamecontroller.fill")
+                        .font(.system(size: 34, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 76, height: 76)
+                        .background(accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+                    Text("Funciones está bloqueado")
+                        .font(.system(size: 23, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("Ve a Inicio y elige FF Normal o FF MAX para desbloquear los parches.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.60))
+                        .multilineTextAlignment(.center)
+                    Button("Elige tu juego") { onChoose() }
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 12)
+                        .background(accent.opacity(0.74), in: Capsule())
+                        .padding(.top, 5)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
+                .padding(.horizontal, 22)
+                .nsv3Glass(radius: 26)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+        }
+        .scrollIndicators(.hidden)
     }
 }

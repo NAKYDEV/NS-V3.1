@@ -94,6 +94,16 @@ enum ContainerStore {
         guard (try? PatchPathValidator.canonicalBundleIdentifier(bundleID)) == bundleID else {
             return nil
         }
+        // Fast, targeted per-app LaunchServices query. The newer worse_query
+        // builds (5013 3.2.14+) try this before scanning the full lsd store;
+        // on iOS 27.0 the bulk store can lose the pairing while the proxy
+        // still knows the data container URL.
+        if let info = appInfoForBundleID(bundleID) as? [String: Any],
+           let candidate = info["container"] as? String,
+           isApplicationContainerPath(candidate) {
+            log("patch: targeted LaunchServices resolved \(bundleID)")
+            return ContainerDiscoveryMerger.canonicalPath(candidate)
+        }
         // The LaunchServices store pairs a bundle id with its data container
         // even when MCM activation and the metadata plist are unavailable.
         if let mapped = launchServicesSnapshot()?.containerPath(forBundleID: bundleID),
@@ -109,6 +119,13 @@ enum ContainerStore {
         }
         let detail = lookupError.map(String.init) ?? "unavailable"
         log("patch: MHA-C2 could not resolve \(bundleID), detail=\(detail)")
+
+        if let installed = installedAppInfo() as? [String: [String: Any]],
+           let candidate = installed[bundleID]?["container"] as? String,
+           isApplicationContainerPath(candidate) {
+            log("patch: installed-app API resolved \(bundleID)")
+            return ContainerDiscoveryMerger.canonicalPath(candidate)
+        }
 
         // iOS 27.2: the container identifier xattr and the root-owned metadata
         // plist are no longer readable. Ask containermanager for the map first.
