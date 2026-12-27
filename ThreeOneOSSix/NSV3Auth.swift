@@ -500,10 +500,7 @@ struct NSV3LoginView: View {
                 .fill(accent.opacity(0.32))
                 .frame(width: 180, height: 180)
                 .blur(radius: 34)
-            Image("NSV3Hero")
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
+            NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero")
                 .frame(width: 164, height: 164)
                 .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
                 .overlay(
