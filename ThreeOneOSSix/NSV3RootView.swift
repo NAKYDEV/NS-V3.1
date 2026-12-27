@@ -402,6 +402,10 @@ enum NSV3ProfileStore {
 
 struct NSV3ProfileImageView: UIViewRepresentable {
     let data: Data?
+    var zoom: CGFloat = 1
+    var offsetX: CGFloat = 0
+    var offsetY: CGFloat = 0
+    var baseSize: CGFloat = 64
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView()
@@ -413,15 +417,26 @@ struct NSV3ProfileImageView: UIViewRepresentable {
 
     func updateUIView(_ view: UIImageView, context: Context) {
         view.image = NSV3ProfileStore.image(for: data)
+        view.transform = CGAffineTransform(scaleX: zoom, y: zoom)
+            .concatenating(CGAffineTransform(translationX: offsetX * baseSize, y: offsetY * baseSize))
     }
 }
 
 struct NSV3ProfileAvatar: View {
     let size: CGFloat
     @AppStorage("nsv3.avatarRevision") private var revision = 0
+    @AppStorage("nsv3.avatar.zoom") private var zoom = 1.0
+    @AppStorage("nsv3.avatar.offsetX") private var offsetX = 0.0
+    @AppStorage("nsv3.avatar.offsetY") private var offsetY = 0.0
 
     var body: some View {
-        NSV3ProfileImageView(data: NSV3ProfileStore.avatarData())
+        NSV3ProfileImageView(
+            data: NSV3ProfileStore.avatarData(),
+            zoom: CGFloat(zoom),
+            offsetX: CGFloat(offsetX),
+            offsetY: CGFloat(offsetY),
+            baseSize: size
+        )
             .frame(width: size, height: size)
             .clipShape(Circle())
             .id(revision)
@@ -517,6 +532,9 @@ struct NSV3StoredMediaView: View {
 struct NSV3TopBanner: View {
     let accent: Color
     @AppStorage("nsv3.background") private var selectedBackground = ""
+    @AppStorage("nsv3.banner.zoom") private var bannerZoom = 1.0
+    @AppStorage("nsv3.banner.offsetX") private var bannerOffsetX = 0.0
+    @AppStorage("nsv3.banner.offsetY") private var bannerOffsetY = 0.0
 
     private var selectedURL: URL? {
         guard !selectedBackground.isEmpty,
@@ -544,6 +562,10 @@ struct NSV3TopBanner: View {
                 }
             }
             .frame(width: width, height: height)
+            .scaleEffect(CGFloat(bannerZoom))
+            .offset(x: CGFloat(bannerOffsetX) * width, y: CGFloat(bannerOffsetY) * height)
+            .frame(width: width, height: height)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -1836,6 +1858,10 @@ struct NSV3SettingsView: View {
     @State private var discordDraft = ""
     @State private var discordBusy = false
     @State private var discordMessage = ""
+    @AppStorage("nsv3.avatar.zoom") private var avatarZoom = 1.0
+    @AppStorage("nsv3.avatar.offsetX") private var avatarOffsetX = 0.0
+    @AppStorage("nsv3.avatar.offsetY") private var avatarOffsetY = 0.0
+    @State private var showAvatarCrop = false
     @State private var downloadingBackgroundID = ""
     @State private var backgroundMessage = ""
     private let backgroundColumns = [
@@ -1960,6 +1986,10 @@ struct NSV3SettingsView: View {
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self) {
                     try? NSV3ProfileStore.saveAvatar(data)
+                    avatarZoom = 1
+                    avatarOffsetX = 0
+                    avatarOffsetY = 0
+                    showAvatarCrop = true
                 }
             }
         }
@@ -1970,6 +2000,18 @@ struct NSV3SettingsView: View {
                     try? NSV3MediaStore.save(data, for: "login")
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showAvatarCrop) {
+            NSV3CropAdjustView(
+                title: "Ajustar foto de perfil",
+                image: NSV3ProfileStore.avatarData().flatMap { UIImage(data: $0) },
+                accent: accent,
+                isCircle: true,
+                aspectRatio: 1,
+                zoom: $avatarZoom,
+                offsetX: $avatarOffsetX,
+                offsetY: $avatarOffsetY
+            )
         }
     }
 
@@ -3200,15 +3242,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.24"
-    static let build = 24
+    static let version = "3.25"
+    static let build = 25
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Puedes cambiar la foto del login desde Ajustes.",
-        "Puedes cambiar la portada de Música desde la pestaña Música.",
-        "Conecta tu cuenta de Discord para usar tu nombre y foto.",
-        "Insignia de verificado si es la cuenta del propietario.",
-        "GIF Ojos azules optimizado y login manual por defecto."
+        "Recorte de foto de perfil: arrastra y ajusta el zoom.",
+        "Recorte del GIF de fondo: elige la parte que quieres ver.",
+        "La posición elegida se guarda entre actualizaciones.",
+        "Foto del login y portada de Música editables.",
+        "Conectar Discord con nombre, foto y verificado."
     ]
 }
 
@@ -4039,6 +4081,10 @@ struct NSV3BackgroundPickerSheet: View {
     @State private var selectedCategory = "Todos"
     @State private var downloading = ""
     @State private var message = ""
+    @AppStorage("nsv3.banner.zoom") private var bannerZoom = 1.0
+    @AppStorage("nsv3.banner.offsetX") private var bannerOffsetX = 0.0
+    @AppStorage("nsv3.banner.offsetY") private var bannerOffsetY = 0.0
+    @State private var showBannerCrop = false
     private let categories = ["Todos", "Anime", "Oscuros", "Flores", "Blancos"]
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
@@ -4086,7 +4132,10 @@ struct NSV3BackgroundPickerSheet: View {
                         if selectedCategory == "Todos" {
                             tile(label: "Portada NS", imageName: "NSV3BannerDefault", selected: selectedBackground.isEmpty, downloading: false) {
                                 selectedBackground = ""
-                                dismiss()
+                                bannerZoom = 1
+                                bannerOffsetX = 0
+                                bannerOffsetY = 0
+                                showBannerCrop = true
                             }
                         }
                         ForEach(filteredBackgrounds) { background in
@@ -4123,6 +4172,27 @@ struct NSV3BackgroundPickerSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $showBannerCrop) {
+            NSV3CropAdjustView(
+                title: "Ajustar encuadre del fondo",
+                image: bannerPreviewImage,
+                accent: accent,
+                isCircle: false,
+                aspectRatio: 1.0 / 0.44,
+                zoom: $bannerZoom,
+                offsetX: $bannerOffsetX,
+                offsetY: $bannerOffsetY
+            )
+        }
+    }
+
+    private var bannerPreviewImage: UIImage? {
+        guard !selectedBackground.isEmpty,
+              let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
+              let url = NSV3Backgrounds.fileURL(for: info) else {
+            return UIImage(named: "NSV3BannerDefault")
+        }
+        return UIImage(contentsOfFile: url.path)
     }
 
     private func tile(label: String, imageName: String?, selected: Bool, downloading: Bool, action: @escaping () -> Void) -> some View {
@@ -4184,9 +4254,125 @@ struct NSV3BackgroundPickerSheet: View {
         do {
             _ = try await NSV3Backgrounds.download(info, session: session)
             selectedBackground = info.id
-            dismiss()
+            bannerZoom = 1
+            bannerOffsetX = 0
+            bannerOffsetY = 0
+            showBannerCrop = true
         } catch {
             message = "No se pudo descargar el fondo: \(error.localizedDescription)"
         }
+    }
+}
+
+struct NSV3CropAdjustView: View {
+    let title: String
+    let image: UIImage?
+    let accent: Color
+    let isCircle: Bool
+    let aspectRatio: CGFloat
+    @Binding var zoom: Double
+    @Binding var offsetX: Double
+    @Binding var offsetY: Double
+    @Environment(\.dismiss) private var dismiss
+    @State private var dragStartX: Double?
+    @State private var dragStartY: Double?
+
+    private var previewShape: AnyShape {
+        isCircle
+            ? AnyShape(Circle())
+            : AnyShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var previewHeight: CGFloat {
+        min(UIScreen.main.bounds.width - 48, 360) / aspectRatio
+    }
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.035, green: 0.035, blue: 0.07).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text(title)
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button("Listo") { dismiss() }
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+                Text("Arrastra la imagen para elegir la parte que se verá y ajusta el zoom.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.55))
+                GeometryReader { geo in
+                    let width = min(geo.size.width, 380)
+                    let height = width / aspectRatio
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                        if let image {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: width, height: height)
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.system(size: 32))
+                                .foregroundStyle(.white.opacity(0.4))
+                        }
+                    }
+                    .frame(width: width, height: height)
+                    .scaleEffect(CGFloat(zoom))
+                    .offset(x: CGFloat(offsetX) * width, y: CGFloat(offsetY) * height)
+                    .frame(width: width, height: height)
+                    .clipShape(previewShape)
+                    .clipped()
+                    .overlay(previewShape.stroke(Color.white.opacity(0.42), lineWidth: 1))
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if dragStartX == nil { dragStartX = offsetX; dragStartY = offsetY }
+                                offsetX = min(0.9, max(-0.9, (dragStartX ?? 0) + Double(value.translation.width / width)))
+                                offsetY = min(0.9, max(-0.9, (dragStartY ?? 0) + Double(value.translation.height / height)))
+                            }
+                            .onEnded { _ in dragStartX = nil; dragStartY = nil }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(height: previewHeight)
+                HStack(spacing: 10) {
+                    Image(systemName: "minus.magnifyingglass")
+                        .foregroundStyle(.white.opacity(0.6))
+                    Slider(value: $zoom, in: 1...3)
+                        .tint(accent)
+                    Image(systemName: "plus.magnifyingglass")
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                HStack(spacing: 10) {
+                    Button("Centrar") {
+                        offsetX = 0
+                        offsetY = 0
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(.white.opacity(0.08), in: Capsule())
+                    Button("Restablecer") {
+                        zoom = 1
+                        offsetX = 0
+                        offsetY = 0
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(.white.opacity(0.08), in: Capsule())
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            .padding(22)
+        }
+        .preferredColorScheme(.dark)
     }
 }
