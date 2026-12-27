@@ -428,6 +428,32 @@ struct NSV3ProfileAvatar: View {
     }
 }
 
+struct NSV3DiscordAvatarView: UIViewRepresentable {
+    final class Coordinator {
+        var loaded = false
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView()
+        view.contentMode = .scaleAspectFill
+        view.clipsToBounds = true
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        guard !context.coordinator.loaded else { return }
+        if let data = NSDataAsset(name: "NSV3DiscordAvatar")?.data {
+            view.image = NSV3GIFLoader.animatedImage(data: data)
+        } else {
+            view.image = UIImage(named: "NSV3DiscordDev")
+        }
+        context.coordinator.loaded = true
+    }
+}
+
 struct NSV3TopBanner: View {
     let accent: Color
     @AppStorage("nsv3.background") private var selectedBackground = ""
@@ -810,10 +836,16 @@ struct NSV3RootView: View {
                 .padding(.bottom, 4)
             if let notification = notifications.current {
                 NSV3NotificationBanner(item: notification, accent: accent)
+                    .frame(maxWidth: 520)
                     .padding(.horizontal, 14)
                     .padding(.top, 4)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    .gesture(
+                        DragGesture(minimumDistance: 12).onEnded { value in
+                            if value.translation.height < -12 { notifications.dismiss() }
+                        }
+                    )
                     .zIndex(99)
             }
         }
@@ -821,6 +853,9 @@ struct NSV3RootView: View {
         .onAppear {
             appState.detectSupport()
             patchStore.reload()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                musicPlayer.startIfAutoplay()
+            }
             if appState.needsUnlock, !appState.kernelExploitRunning, !autoUnlockAttempted {
                 autoUnlockAttempted = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -2167,9 +2202,7 @@ struct NSV3SettingsView: View {
             ForEach(NSV3Developers.entries) { developer in
                 Link(destination: developer.url) {
                     HStack(spacing: 11) {
-                        Image(developer.avatarName)
-                            .resizable()
-                            .scaledToFill()
+                        NSV3DiscordAvatarView()
                             .frame(width: 48, height: 48)
                             .clipShape(Circle())
                             .overlay(
@@ -2202,11 +2235,6 @@ struct NSV3SettingsView: View {
                 .buttonStyle(NSV3PressStyle())
                 .nsv3Glass(radius: 22)
             }
-            Text("Base 3106 · GPL-3.0 · QuinnTang")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.white.opacity(0.48))
-                .padding(.horizontal, 3)
-                .padding(.top, 1)
         }
     }
 
@@ -2515,6 +2543,14 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
         if isPlaying { pause() } else { play() }
     }
 
+    func startIfAutoplay() {
+        let defaults = UserDefaults.standard
+        let enabled = defaults.object(forKey: "nsv3.music.autoplay") == nil
+            ? true
+            : defaults.bool(forKey: "nsv3.music.autoplay")
+        if enabled, isAvailable, !isPlaying { play() }
+    }
+
     func play() {
         guard let player, isAvailable else { return }
         do {
@@ -2575,6 +2611,7 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
 
 struct NSV3MusicView: View {
     @EnvironmentObject private var music: NSV3MusicPlayer
+    @AppStorage("nsv3.music.autoplay") private var autoplay = true
     let accent: Color
 
     var body: some View {
@@ -2586,6 +2623,26 @@ struct NSV3MusicView: View {
                     subtitle: "NS V3 Music"
                 )
                 playerCard
+                HStack(spacing: 10) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Iniciar música con la app")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("Si lo apagas, la música no empezará automáticamente.")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.52))
+                    }
+                    Spacer(minLength: 4)
+                    Toggle("", isOn: $autoplay)
+                        .labelsHidden()
+                        .tint(accent)
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 11)
+                .nsv3Glass(radius: 21)
                 noteCard
             }
             .padding(.horizontal, 20)
@@ -2741,16 +2798,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.20"
-    static let build = 20
+    static let version = "3.21"
+    static let build = 21
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Inicio renovado con el GIF grande, perfil y nombre personalizable.",
-        "Foto de perfil e imagen de Ajustes compartidas.",
-        "Tarjeta de desarrollador con el perfil de Discord.",
-        "Selector de fondos animados organizado por categorías.",
-        "Nuevas tarjetas de juego con iconos, color y animación.",
-        "Botones con más transparencia y animación de burbuja."
+        "Notificaciones tipo iPhone más transparentes, adaptables y deslizables hacia arriba.",
+        "Nuevas instrucciones paso a paso para activar y quitar un parche.",
+        "Foto de Discord del desarrollador corregida.",
+        "Se mantiene el juego elegido al minimizar NS V3.",
+        "Tarjeta DEVS limpia, sin créditos externos."
     ]
 }
 
@@ -2846,6 +2902,10 @@ final class NSV3NotificationPresenter: ObservableObject {
     func show(title: String, message: String, style: NSV3AppNotificationStyle, url: URL? = nil, duration: Double = 4.2) {
         let item = NSV3AppNotification(title: title, message: message, style: style, url: url)
         dismissTask?.cancel()
+        switch style {
+        case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .info, .update: UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
         withAnimation(.spring(response: 0.38, dampingFraction: 0.84)) { current = item }
         dismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
@@ -2855,6 +2915,11 @@ final class NSV3NotificationPresenter: ObservableObject {
                 withAnimation(.easeInOut(duration: 0.2)) { self?.current = nil }
             }
         }
+    }
+
+    func dismiss() {
+        dismissTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.2)) { current = nil }
     }
 }
 
@@ -2923,25 +2988,38 @@ struct NSV3NotificationBanner: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
             .background(
-                RoundedRectangle(cornerRadius: 23, style: .continuous)
-                    .fill(Color(red: 0.035, green: 0.035, blue: 0.085).opacity(0.58))
+                RoundedRectangle(cornerRadius: 25, style: .continuous)
+                    .fill(Color(red: 0.035, green: 0.035, blue: 0.085).opacity(0.22))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                RoundedRectangle(cornerRadius: 25, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.54), statusTint.opacity(0.32), Color.white.opacity(0.08)],
+                            colors: [Color.white.opacity(0.76), statusTint.opacity(0.48), Color.white.opacity(0.10)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 0.8
+                        lineWidth: 1.0
                     )
             )
-            .shadow(color: .black.opacity(0.35), radius: 18, x: 0, y: 10)
-            .shadow(color: statusTint.opacity(0.16), radius: 15, x: 0, y: 0)
-            .contentShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.55), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(height: 1)
+                    .padding(.horizontal, 30)
+                    .padding(.top, 0.5)
+            }
+            .shadow(color: .black.opacity(0.30), radius: 20, x: 0, y: 11)
+            .shadow(color: statusTint.opacity(0.28), radius: 18, x: 0, y: 0)
+            .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(item.title). \(item.message)")
@@ -3016,13 +3094,15 @@ struct NSV3HomeView: View {
             id: "reminder",
             icon: "exclamationmark.triangle.fill",
             title: "Recordatorio importante",
-            subtitle: "Haz clic aquí para ver el tutorial",
-            detailTitle: "Recordatorio importante",
+            subtitle: "Paso a paso para activar y quitar un parche",
+            detailTitle: "Cómo activar y quitar un parche",
             paragraphs: [
-                "Mantén NS V3 abierta mientras inyecta o restaura un parche.",
-                "Si aparece un error al cambiar de parche, no reinstales el juego: conserva el mensaje para revisarlo.",
-                "Elige el juego correcto, FF Normal o FF MAX, antes de activar una función.",
-                "No compartas tu licencia: está asociada a tu dispositivo."
+                "1. Abre tu versión del juego.",
+                "2. Deja que el juego cargue hasta el 40 %.",
+                "3. Vuelve a NS V3 y aplica el parche.",
+                "4. Regresa al juego.",
+                "5. Cuando aparezca el login, vuelve a NS V3.",
+                "6. Apaga el parche."
             ],
             bullets: [],
             actionTitle: nil,
