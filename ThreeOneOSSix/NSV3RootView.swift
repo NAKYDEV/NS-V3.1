@@ -431,18 +431,9 @@ struct NSV3ProfileImageView: UIViewRepresentable {
 struct NSV3ProfileAvatar: View {
     let size: CGFloat
     @AppStorage("nsv3.avatarRevision") private var revision = 0
-    @AppStorage("nsv3.avatar.zoom") private var zoom = 1.0
-    @AppStorage("nsv3.avatar.offsetX") private var offsetX = 0.0
-    @AppStorage("nsv3.avatar.offsetY") private var offsetY = 0.0
 
     var body: some View {
-        NSV3ProfileImageView(
-            data: NSV3ProfileStore.avatarData(),
-            zoom: CGFloat(zoom),
-            offsetX: CGFloat(offsetX),
-            offsetY: CGFloat(offsetY),
-            baseSize: size
-        )
+        NSV3ProfileImageView(data: NSV3ProfileStore.avatarData())
             .frame(width: size, height: size)
             .clipShape(Circle())
             .id(revision)
@@ -2023,6 +2014,9 @@ struct NSV3SettingsView: View {
                 accent: accent,
                 isCircle: true,
                 aspectRatio: 1,
+                onApply: { cropped in
+                    if let data = cropped.pngData() { try? NSV3ProfileStore.saveAvatar(data) }
+                },
                 zoom: $avatarZoom,
                 offsetX: $avatarOffsetX,
                 offsetY: $avatarOffsetY
@@ -3130,7 +3124,16 @@ struct NSV3MusicView: View {
                         )
                     )
                     .frame(height: 210)
-                NSV3StoredMediaView(key: "musicCover", fallbackName: "NSV3Hero", fit: true)
+                Group {
+                    if NSV3MediaStore.data(for: "musicCover") != nil {
+                        NSV3StoredMediaView(key: "musicCover", fallbackName: "NSV3Hero", fit: true)
+                    } else {
+                        Image("NSV3Hero")
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                    }
+                }
                     .frame(width: 150, height: 150)
                     .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
                     .overlay(
@@ -3295,15 +3298,14 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.26"
-    static let build = 26
+    static let version = "3.27"
+    static let build = 27
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Conectar Discord con OAuth: inicio de sesión oficial y verificado real.",
-        "Opción para desconectar Discord.",
-        "Iniciar con la sesión guardada sin volver a resetear la key.",
-        "Catálogo de música en la nube con pista navideña.",
-        "Foto del login y del perfil sin zoom; recorte corregido."
+        "Discord OAuth corregido con el redirect móvil oficial.",
+        "Imágenes de login y perfiles restauradas a su tamaño normal.",
+        "Recorte de avatar aplicado sobre la foto (sin zoom residual).",
+        "Música cloud con pista navideña y catálogo de Zyron."
     ]
 }
 
@@ -4324,6 +4326,7 @@ struct NSV3CropAdjustView: View {
     let accent: Color
     let isCircle: Bool
     let aspectRatio: CGFloat
+    var onApply: ((UIImage) -> Void)? = nil
     @Binding var zoom: Double
     @Binding var offsetX: Double
     @Binding var offsetY: Double
@@ -4350,7 +4353,12 @@ struct NSV3CropAdjustView: View {
                         .font(.system(size: 24, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                     Spacer()
-                    Button("Listo") { dismiss() }
+                    Button("Listo") {
+                        if let onApply, let image, let cropped = renderedCrop(image) {
+                            onApply(cropped)
+                        }
+                        dismiss()
+                    }
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(accent)
                 }
@@ -4428,5 +4436,23 @@ struct NSV3CropAdjustView: View {
             .padding(22)
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func renderedCrop(_ image: UIImage) -> UIImage? {
+        let output = CGSize(width: 512, height: 512)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: output, format: format)
+        return renderer.image { _ in
+            let fillScale = max(output.width / image.size.width, output.height / image.size.height)
+            let drawSize = CGSize(width: image.size.width * fillScale * CGFloat(zoom),
+                                  height: image.size.height * fillScale * CGFloat(zoom))
+            let origin = CGPoint(
+                x: (output.width - drawSize.width) / 2 + CGFloat(offsetX) * output.width,
+                y: (output.height - drawSize.height) / 2 + CGFloat(offsetY) * output.height
+            )
+            image.draw(in: CGRect(origin: origin, size: drawSize))
+        }
     }
 }

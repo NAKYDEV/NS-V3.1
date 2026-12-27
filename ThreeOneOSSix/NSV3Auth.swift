@@ -395,7 +395,7 @@ struct NSV3DiscordProfile: Codable, Equatable {
 final class NSV3DiscordAuth: ObservableObject {
     static let shared = NSV3DiscordAuth()
     let clientID = "1532581930393014442"
-    let redirectURI = "nsv3://discord-callback"
+    let redirectURI = "discord-1532581930393014442:/authorize/callback"
     let ownerDiscordID = "932762773404934214"
     private let profileKey = "nsv3.discord.profile"
     private let tokenKey = "nsv3.discord.oauth.token"
@@ -435,8 +435,12 @@ final class NSV3DiscordAuth: ObservableObject {
 
     @discardableResult
     func handle(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "nsv3",
-              url.host?.lowercased() == "discord-callback" else { return false }
+        let discordScheme = "discord-\(clientID)".lowercased()
+        let isDiscordCallback = url.scheme?.lowercased() == discordScheme
+            && url.path.lowercased() == "/authorize/callback"
+        let isLegacyCallback = url.scheme?.lowercased() == "nsv3"
+            && url.host?.lowercased() == "discord-callback"
+        guard isDiscordCallback || isLegacyCallback else { return false }
         let parts = (url.fragment ?? "").split(separator: "&")
         var values: [String: String] = [:]
         for part in parts {
@@ -652,7 +656,16 @@ struct NSV3LoginView: View {
                 .fill(accent.opacity(0.32))
                 .frame(width: 180, height: 180)
                 .blur(radius: 34)
-            NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero", fit: true)
+            Group {
+                if NSV3MediaStore.data(for: "login") != nil {
+                    NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero", fit: true)
+                } else {
+                    Image("NSV3Hero")
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                }
+            }
                 .frame(width: 164, height: 164)
                 .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
                 .overlay(
