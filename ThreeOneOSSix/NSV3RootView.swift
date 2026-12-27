@@ -1759,6 +1759,7 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.glass") private var glassLevel = 0.70
     @AppStorage("nsv3.background") private var selectedBackground = ""
     @AppStorage("nsv3.profileName") private var profileName = ""
+    @AppStorage("nsv3.autoLogin") private var autoLogin = false
     @State private var revealKey = false
     @State private var copiedKey = false
     @State private var showColorPicker = false
@@ -1782,6 +1783,7 @@ struct NSV3SettingsView: View {
                     subtitle: "Cuenta, apariencia y sistema"
                 )
                 accountCard
+                autoLoginRow
                 devsCard
                 sectionLabel("APARIENCIA · LIQUID GLASS", trailing: "ESTILO")
                 colorRow
@@ -1880,6 +1882,31 @@ struct NSV3SettingsView: View {
                 }
             }
         }
+    }
+
+    private var autoLoginRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock.open.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 34, height: 34)
+                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Inicio automático")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("Entrar sin escribir la clave al abrir la app")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.52))
+            }
+            Spacer(minLength: 4)
+            Toggle("", isOn: $autoLogin)
+                .labelsHidden()
+                .tint(accent)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .nsv3Glass(radius: 21)
     }
 
     private var expiryLine: String {
@@ -2926,14 +2953,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.22"
-    static let build = 22
+    static let version = "3.23"
+    static let build = 23
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "La música ya se descarga desde Zyron al iniciar la app.",
-        "Dos pistas disponibles con selector y comienzo automático configurable.",
-        "El nombre y la foto de perfil siguen guardados al actualizar.",
-        "Notificaciones más transparentes y adaptables."
+        "El login ya no entra automáticamente: pulsa Iniciar cada vez.",
+        "Inicio automático opcional desde Ajustes.",
+        "GIF Ojos azules optimizado para que funcione.",
+        "La música se descarga desde Zyron y puedes elegir pista.",
+        "El nombre y la foto de perfil se conservan al actualizar."
     ]
 }
 

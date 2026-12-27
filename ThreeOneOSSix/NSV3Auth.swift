@@ -38,7 +38,8 @@ final class NSV3AuthSession: ObservableObject {
 
     init() {
         rememberedKey = Self.readRememberedKey() ?? ""
-        if let stored = Self.readSession(), Self.isUsable(stored) {
+        let autoLogin = UserDefaults.standard.bool(forKey: "nsv3.autoLogin")
+        if autoLogin, let stored = Self.readSession(), Self.isUsable(stored) {
             session = stored
             isAuthenticated = true
         }
@@ -388,7 +389,7 @@ enum NSV3Backgrounds {
         NSV3BackgroundInfo(id: "Banner4", label: "Flores azules", fileId: "fil_b805cab9", sha256: "83731aa037f781f203351092c97f7415fe8002fe26e7c957063fdbdd22318a92", byteCount: 2748830),
         NSV3BackgroundInfo(id: "Banner5", label: "Flores rojas", fileId: "fil_1dce4dc3", sha256: "5a0312d57e829404af78c8023cdfbfc96d27a502548be3c9240744b82b9e3427", byteCount: 6750684),
         NSV3BackgroundInfo(id: "Banner6", label: "Manos blancas", fileId: "fil_b78994e7", sha256: "4cb1a3f46d5d19896c18e0aa636353a278d8d2382e33e79b6b654cc0f726126d", byteCount: 511143),
-        NSV3BackgroundInfo(id: "Banner7", label: "Ojos azules", fileId: "fil_78b7f790", sha256: "6f45e9e4a95c1739220d217a042ed91f791c263d8ab9e2a3daa9a241f75b6243", byteCount: 13911928),
+        NSV3BackgroundInfo(id: "Banner7", label: "Ojos azules", fileId: "fil_3ecc2c71", sha256: "6c34adcb9cbe2c6afe340c6e7259a197df24ba60927c5a1b3e60d10137ccf779", byteCount: 7716511),
         NSV3BackgroundInfo(id: "Banner8", label: "Árbol blanco II", fileId: "fil_bf3d4369", sha256: "bcf854365d936cc92d534f4c0addc3d47cae7f7da54683a25ed73fbc4d992997", byteCount: 585535),
         NSV3BackgroundInfo(id: "Banner9", label: "Lágrimas blancas", fileId: "fil_e3af0e69", sha256: "37b9717e1605f71168e74c7c2414b0a77ce9bc6353c43d4250f1c0cb4f427b9e", byteCount: 1022366)
     ]
