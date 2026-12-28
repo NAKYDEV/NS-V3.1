@@ -717,7 +717,7 @@ struct NSV3SecurityConsentView: View {
                         // denial. Send the user to the app's Settings page so
                         // they can enable it; the notice will continue here.
                         if let settings = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(settings)
+                            UIApplication.shared.open(settings, options: [:], completionHandler: nil)
                         }
                     } else {
                         // The user rejected the system location prompt.
