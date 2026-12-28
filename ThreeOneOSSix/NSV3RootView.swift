@@ -375,15 +375,44 @@ enum NSV3ProfileStore {
         directoryURL?.appendingPathComponent("avatar.data")
     }
 
+    static var avatarSourceURL: URL? {
+        directoryURL?.appendingPathComponent("avatar-source.data")
+    }
+
     static func avatarData() -> Data? {
         guard let url = avatarURL else { return nil }
         return try? Data(contentsOf: url)
     }
 
-    static func saveAvatar(_ data: Data) throws {
-        guard let url = avatarURL else { throw CocoaError(.fileNoSuchFile) }
+    static func avatarSourceData() -> Data? {
+        guard let url = avatarSourceURL else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    private static func writeAvatarFile(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
+    }
+
+    static func saveAvatar(_ data: Data) throws {
+        guard let url = avatarURL, let sourceURL = avatarSourceURL else { throw CocoaError(.fileNoSuchFile) }
+        try writeAvatarFile(data, to: url)
+        try writeAvatarFile(data, to: sourceURL)
+        UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
+        UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
+        UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.avatarRevision")
+    }
+
+    /// Saves only the selected circular crop as the displayed avatar. The
+    /// untouched source is kept so a later edit never starts from an already
+    /// cropped and degraded copy.
+    static func saveCroppedAvatar(_ cropped: Data, original: Data? = nil) throws {
+        guard let url = avatarURL else { throw CocoaError(.fileNoSuchFile) }
+        if let original, let sourceURL = avatarSourceURL {
+            try writeAvatarFile(original, to: sourceURL)
+        }
+        try writeAvatarFile(cropped, to: url)
         UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
         UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
         UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
@@ -392,6 +421,7 @@ enum NSV3ProfileStore {
 
     static func resetAvatar() {
         if let url = avatarURL { try? FileManager.default.removeItem(at: url) }
+        if let sourceURL = avatarSourceURL { try? FileManager.default.removeItem(at: sourceURL) }
         UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
         UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
         UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
@@ -404,19 +434,30 @@ enum NSV3ProfileStore {
            let image = NSV3GIFLoader.animatedImage(data: asset) { return image }
         return UIImage(named: "NSV3Avatar")
     }
+
+    /// Returns an upright, static copy of an image for the crop selector. GIF
+    /// frames are read as still images here; the original file stays untouched
+    /// until the user applies a crop.
+    static func normalizedCropImage(_ image: UIImage) -> UIImage {
+        let base = image.images?.first ?? image
+        if base.imageOrientation == .up { return base }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = base.scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: base.size, format: format)
+        return renderer.image { _ in
+            base.draw(in: CGRect(origin: .zero, size: base.size))
+        }
+    }
 }
 
 struct NSV3ProfileImageView: UIViewRepresentable {
     var data: Data? = nil
     var image: UIImage? = nil
-    var zoom: CGFloat = 1
-    var offsetX: CGFloat = 0
-    var offsetY: CGFloat = 0
-    var baseSize: CGFloat = 64
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView()
-        view.contentMode = .scaleAspectFill
+        view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
         view.backgroundColor = .clear
         return view
@@ -428,8 +469,7 @@ struct NSV3ProfileImageView: UIViewRepresentable {
         } else {
             view.image = NSV3ProfileStore.image(for: data)
         }
-        view.transform = CGAffineTransform(scaleX: zoom, y: zoom)
-            .concatenating(CGAffineTransform(translationX: offsetX * baseSize, y: offsetY * baseSize))
+        view.transform = .identity
         view.startAnimating()
     }
 }
@@ -437,18 +477,9 @@ struct NSV3ProfileImageView: UIViewRepresentable {
 struct NSV3ProfileAvatar: View {
     let size: CGFloat
     @AppStorage("nsv3.avatarRevision") private var revision = 0
-    @AppStorage("nsv3.avatar.zoom") private var zoom = 1.0
-    @AppStorage("nsv3.avatar.offsetX") private var offsetX = 0.0
-    @AppStorage("nsv3.avatar.offsetY") private var offsetY = 0.0
 
     var body: some View {
-        NSV3ProfileImageView(
-            data: NSV3ProfileStore.avatarData(),
-            zoom: CGFloat(zoom),
-            offsetX: CGFloat(offsetX),
-            offsetY: CGFloat(offsetY),
-            baseSize: size
-        )
+        NSV3ProfileImageView(data: NSV3ProfileStore.avatarData())
             .frame(width: size, height: size)
             .clipShape(Circle())
             .id(revision)
@@ -467,7 +498,7 @@ struct NSV3DiscordAvatarView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView()
-        view.contentMode = .scaleAspectFill
+        view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
         view.backgroundColor = .clear
         return view
@@ -1955,14 +1986,16 @@ struct NSV3SettingsView: View {
     @State private var loginPhotoItem: PhotosPickerItem?
     @State private var showBackgroundPicker = false
     @AppStorage("nsv3.mediaRevision") private var mediaRevision = 0
+    @AppStorage("nsv3.avatarRevision") private var avatarRevision = 0.0
     @State private var showDiscordLink = false
     @State private var discordDraft = ""
     @State private var discordBusy = false
     @State private var discordMessage = ""
-    @AppStorage("nsv3.avatar.zoom") private var avatarZoom = 1.0
-    @AppStorage("nsv3.avatar.offsetX") private var avatarOffsetX = 0.0
-    @AppStorage("nsv3.avatar.offsetY") private var avatarOffsetY = 0.0
     @State private var showAvatarCrop = false
+    @State private var pendingAvatarData: Data?
+    @State private var pendingAvatarIsNew = false
+    @State private var avatarCropApplied = false
+    @State private var avatarCropError: String?
     @StateObject private var discordAuth = NSV3DiscordAuth.shared
     @State private var downloadingBackgroundID = ""
     @State private var backgroundMessage = ""
@@ -2095,19 +2128,12 @@ struct NSV3SettingsView: View {
                     )
                     return
                 }
-                do {
-                    try NSV3ProfileStore.saveAvatar(data)
-                    avatarZoom = 1
-                    avatarOffsetX = 0
-                    avatarOffsetY = 0
-                    showAvatarCrop = true
-                } catch {
-                    notifications.show(
-                        title: "No se pudo guardar la foto",
-                        message: error.localizedDescription,
-                        style: .info
-                    )
-                }
+                selectedPhotoItem = nil
+                pendingAvatarData = data
+                pendingAvatarIsNew = true
+                avatarCropApplied = false
+                avatarCropError = nil
+                showAvatarCrop = true
             }
         }
         .onChange(of: loginPhotoItem) { item in
@@ -2140,24 +2166,59 @@ struct NSV3SettingsView: View {
             }
         }
         .fullScreenCover(isPresented: $showAvatarCrop) {
-            NSV3CropAdjustView(
-                title: "Ajustar foto de perfil",
-                image: NSV3ProfileStore.avatarData().flatMap { NSV3GIFLoader.animatedImage(data: $0) },
+            NSV3AvatarCropView(
+                image: pendingAvatarData.flatMap { UIImage(data: $0) },
                 accent: accent,
-                isCircle: true,
-                aspectRatio: 1,
-                zoom: $avatarZoom,
-                offsetX: $avatarOffsetX,
-                offsetY: $avatarOffsetY
+                onApply: { cropped in
+                    do {
+                        guard let png = cropped.pngData() else {
+                            throw NSError(
+                                domain: "NSV3Profile",
+                                code: 1,
+                                userInfo: [NSLocalizedDescriptionKey: "No se pudo preparar la foto."]
+                            )
+                        }
+                        if pendingAvatarIsNew {
+                            guard let original = pendingAvatarData else {
+                                throw NSError(
+                                    domain: "NSV3Profile",
+                                    code: 2,
+                                    userInfo: [NSLocalizedDescriptionKey: "No se encontró la foto original."]
+                                )
+                            }
+                            try NSV3ProfileStore.saveCroppedAvatar(png, original: original)
+                        } else {
+                            try NSV3ProfileStore.saveCroppedAvatar(png)
+                        }
+                        avatarCropApplied = true
+                        avatarCropError = nil
+                    } catch {
+                        avatarCropApplied = false
+                        avatarCropError = error.localizedDescription
+                    }
+                }
             )
         }
         .onChange(of: showAvatarCrop) { presented in
             guard !presented else { return }
-            notifications.show(
-                title: "Foto de perfil actualizada",
-                message: "El encuadre ya se ve en Inicio y Ajustes.",
-                style: .success
-            )
+            if avatarCropApplied {
+                NSV3Haptics.success()
+                notifications.show(
+                    title: "Foto de perfil actualizada",
+                    message: "El círculo elegido ya se ve en Inicio y Ajustes.",
+                    style: .success
+                )
+            } else if let avatarCropError {
+                notifications.show(
+                    title: "No se pudo guardar la foto",
+                    message: avatarCropError,
+                    style: .info
+                )
+            }
+            pendingAvatarData = nil
+            pendingAvatarIsNew = false
+            avatarCropApplied = false
+            avatarCropError = nil
         }
     }
 
@@ -2320,6 +2381,15 @@ struct NSV3SettingsView: View {
                 style: .info
             )
         }
+    }
+
+    private func beginAdjustingAvatar() {
+        guard let source = NSV3ProfileStore.avatarSourceData() ?? NSV3ProfileStore.avatarData() else { return }
+        pendingAvatarData = source
+        pendingAvatarIsNew = false
+        avatarCropApplied = false
+        avatarCropError = nil
+        showAvatarCrop = true
     }
 
     private var accountCard: some View {
@@ -2495,6 +2565,25 @@ struct NSV3SettingsView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            if avatarRevision > 0, NSV3ProfileStore.avatarData() != nil {
+                Button {
+                    beginAdjustingAvatar()
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "crop")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Ajustar foto actual")
+                        Spacer(minLength: 4)
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 }
                 .buttonStyle(NSV3PressStyle())
             }
@@ -3666,15 +3755,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.29"
-    static let build = 29
+    static let version = "3.30"
+    static let build = 30
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Editor manual de foto circular: elige la zona y ajusta el zoom sin recortes automáticos.",
-        "La foto y el nombre de Discord en DEVS se cargan desde tu perfil conectado, con GIF animado.",
-        "GPS exacto: la app solicita ubicación al iniciar sesión y la envía con la telemetría del SDK.",
-        "SDK oficial de ZyronAuth para iOS y Discord con Authorization Code + PKCE.",
-        "Ajustes más limpio, sin la línea técnica del SDK."
+        "Foto de perfil: mueve el círculo sobre la foto completa y se guarda exactamente esa zona, sin zoom automático.",
+        "Botón Ajustar foto actual para volver a encuadrar sin empezar de cero.",
+        "Botón de Términos de seguridad en el login: se acepta una vez, se puede volver a leer y encadena el permiso de ubicación.",
+        "Ubicación: permiso solicitado tras aceptar el aviso y datos GPS exactos en la telemetría.",
+        "Discord: la foto GIF y el nombre en DEVS se toman del perfil conectado."
     ]
 }
 
@@ -4602,7 +4691,6 @@ struct NSV3BackgroundPickerSheet: View {
                 title: "Ajustar encuadre del fondo",
                 image: bannerPreviewImage,
                 accent: accent,
-                isCircle: false,
                 aspectRatio: 1.0 / 0.44,
                 zoom: $bannerZoom,
                 offsetX: $bannerOffsetX,
@@ -4689,11 +4777,234 @@ struct NSV3BackgroundPickerSheet: View {
     }
 }
 
+private struct NSV3AvatarCropDimShape: Shape {
+    var hole: CGRect
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addRect(rect)
+        path.addEllipse(in: hole)
+        return path
+    }
+}
+
+/// Non-destructive avatar selector: the full photo stays visible at fit size,
+/// while a movable circular window marks exactly the area that will become the
+/// profile picture. There is no hidden automatic zoom or fixed circular crop.
+struct NSV3AvatarCropView: View {
+    let image: UIImage?
+    let accent: Color
+    let onApply: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var cropX = 0.5
+    @State private var cropY = 0.5
+    @State private var cropSize = 1.0
+    @State private var dragStartX: Double?
+    @State private var dragStartY: Double?
+
+    init(image: UIImage?, accent: Color, onApply: @escaping (UIImage) -> Void) {
+        self.image = image.map { NSV3ProfileStore.normalizedCropImage($0) }
+        self.accent = accent
+        self.onApply = onApply
+    }
+
+    private var previewHeight: CGFloat {
+        min(UIScreen.main.bounds.width - 44, 360)
+    }
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.035, green: 0.035, blue: 0.07).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Foto de perfil")
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button("Listo") { applyCrop() }
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+                Text("La foto se muestra completa. Mueve el círculo para elegir la zona que será tu avatar; no se aplica zoom automático.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
+                GeometryReader { geo in
+                    if let image {
+                        canvas(image: image, size: geo.size)
+                    } else {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                            .overlay(
+                                Image(systemName: "photo")
+                                    .font(.system(size: 32))
+                                    .foregroundStyle(.white.opacity(0.4))
+                            )
+                    }
+                }
+                .frame(height: previewHeight)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Tamaño de la zona")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.72))
+                        Spacer()
+                        Text("\(Int((cropSize * 100).rounded())) %")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(accent)
+                    }
+                    Slider(value: $cropSize, in: 0.35...1.0)
+                        .tint(accent)
+                    Text("100 % usa la zona más grande posible sin ampliar la foto. Si reduces el círculo, tú eliges la zona.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    Button("Centrar") {
+                        cropX = 0.5
+                        cropY = 0.5
+                    }
+                    Button("Restablecer") {
+                        cropX = 0.5
+                        cropY = 0.5
+                        cropSize = 1.0
+                    }
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.8))
+                .buttonStyle(NSV3PressStyle())
+            }
+            .padding(22)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func canvas(image: UIImage, size: CGSize) -> some View {
+        let imageSize = image.size
+        let scale = min(size.width / max(imageSize.width, 1), size.height / max(imageSize.height, 1))
+        let fitted = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        let imageRect = CGRect(
+            x: (size.width - fitted.width) / 2,
+            y: (size.height - fitted.height) / 2,
+            width: fitted.width,
+            height: fitted.height
+        )
+        let sideInImage = min(imageSize.width, imageSize.height) * CGFloat(cropSize)
+        let radiusX = sideInImage / max(2 * imageSize.width, 1)
+        let radiusY = sideInImage / max(2 * imageSize.height, 1)
+        let centerX = min(max(CGFloat(cropX), radiusX), 1 - radiusX)
+        let centerY = min(max(CGFloat(cropY), radiusY), 1 - radiusY)
+        let circleDiameter = sideInImage * scale
+        let circleCenter = CGPoint(
+            x: imageRect.minX + centerX * imageRect.width,
+            y: imageRect.minY + centerY * imageRect.height
+        )
+        let circleRect = CGRect(
+            x: circleCenter.x - circleDiameter / 2,
+            y: circleCenter.y - circleDiameter / 2,
+            width: circleDiameter,
+            height: circleDiameter
+        )
+
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.04))
+            Image(uiImage: image)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: fitted.width, height: fitted.height)
+                .position(x: imageRect.midX, y: imageRect.midY)
+                .allowsHitTesting(false)
+            NSV3AvatarCropDimShape(hole: circleRect)
+                .fill(Color.black.opacity(0.60), style: FillStyle(eoFill: true))
+                .allowsHitTesting(false)
+            Circle()
+                .fill(Color.white.opacity(0.001))
+                .frame(width: circleDiameter, height: circleDiameter)
+                .contentShape(Circle())
+                .gesture(dragGesture(imageRect: imageRect, imageSize: imageSize))
+                .position(x: circleCenter.x, y: circleCenter.y)
+                .accessibilityLabel("Zona de la foto")
+                .accessibilityHint("Arrastra el círculo para elegir la parte que será tu avatar")
+            Circle()
+                .stroke(Color.white.opacity(0.95), lineWidth: 2)
+                .frame(width: circleDiameter, height: circleDiameter)
+                .position(x: circleCenter.x, y: circleCenter.y)
+                .allowsHitTesting(false)
+                .shadow(color: .black.opacity(0.55), radius: 8)
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private func dragGesture(imageRect: CGRect, imageSize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if dragStartX == nil {
+                    let start = clampedCenter(x: cropX, y: cropY, imageSize: imageSize)
+                    dragStartX = Double(start.x)
+                    dragStartY = Double(start.y)
+                }
+                let nextX = (dragStartX ?? cropX) + Double(value.translation.width / max(imageRect.width, 1))
+                let nextY = (dragStartY ?? cropY) + Double(value.translation.height / max(imageRect.height, 1))
+                let center = clampedCenter(x: nextX, y: nextY, imageSize: imageSize)
+                cropX = center.x
+                cropY = center.y
+            }
+            .onEnded { _ in
+                dragStartX = nil
+                dragStartY = nil
+            }
+    }
+
+    private func clampedCenter(x: Double, y: Double, imageSize: CGSize) -> CGPoint {
+        let side = min(imageSize.width, imageSize.height) * CGFloat(cropSize)
+        let radiusX = side / max(2 * imageSize.width, 1)
+        let radiusY = side / max(2 * imageSize.height, 1)
+        return CGPoint(
+            x: min(max(CGFloat(x), radiusX), 1 - radiusX),
+            y: min(max(CGFloat(y), radiusY), 1 - radiusY)
+        )
+    }
+
+    private func applyCrop() {
+        defer { dismiss() }
+        guard let image, let cropped = makeCroppedImage(image) else { return }
+        onApply(cropped)
+    }
+
+    private func makeCroppedImage(_ image: UIImage) -> UIImage? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let side = min(size.width, size.height) * CGFloat(cropSize)
+        let center = clampedCenter(x: cropX, y: cropY, imageSize: size)
+        let sourceRect = CGRect(
+            x: center.x * size.width - side / 2,
+            y: center.y * size.height - side / 2,
+            width: side,
+            height: side
+        )
+        let output = CGSize(width: 512, height: 512)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: output, format: format)
+        return renderer.image { _ in
+            let scale = output.width / side
+            image.draw(in: CGRect(
+                x: -sourceRect.minX * scale,
+                y: -sourceRect.minY * scale,
+                width: size.width * scale,
+                height: size.height * scale
+            ))
+        }
+    }
+}
+
 struct NSV3CropAdjustView: View {
     let title: String
     let image: UIImage?
     let accent: Color
-    let isCircle: Bool
     let aspectRatio: CGFloat
     @Binding var zoom: Double
     @Binding var offsetX: Double
@@ -4702,10 +5013,8 @@ struct NSV3CropAdjustView: View {
     @State private var dragStartX: Double?
     @State private var dragStartY: Double?
 
-    private var previewShape: AnyShape {
-        isCircle
-            ? AnyShape(Circle())
-            : AnyShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    private var previewShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
     }
 
     private var previewHeight: CGFloat {
@@ -4738,24 +5047,10 @@ struct NSV3CropAdjustView: View {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .fill(Color.white.opacity(0.05))
                         if let image {
-                            if isCircle {
-                                // Preview and avatar share the same UIKit
-                                // renderer so the chosen area is exactly what
-                                // appears in Inicio, Ajustes and Discord.
-                                NSV3ProfileImageView(
-                                    image: image,
-                                    zoom: CGFloat(zoom),
-                                    offsetX: CGFloat(offsetX),
-                                    offsetY: CGFloat(offsetY),
-                                    baseSize: width
-                                )
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
                                 .frame(width: width, height: height)
-                            } else {
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: width, height: height)
-                            }
                         } else {
                             Image(systemName: "photo")
                                 .font(.system(size: 32))
@@ -4763,11 +5058,8 @@ struct NSV3CropAdjustView: View {
                         }
                     }
                     .frame(width: width, height: height)
-                    .scaleEffect(isCircle ? 1 : CGFloat(zoom))
-                    .offset(
-                        x: isCircle ? 0 : CGFloat(offsetX) * width,
-                        y: isCircle ? 0 : CGFloat(offsetY) * height
-                    )
+                    .scaleEffect(CGFloat(zoom))
+                    .offset(x: CGFloat(offsetX) * width, y: CGFloat(offsetY) * height)
                     .frame(width: width, height: height)
                     .clipShape(previewShape)
                     .clipped()

@@ -72,7 +72,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>3106 uses the local network to transfer files to and from this device over Wi-Fi.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>NS V3 usa tu ubicación para verificar el dispositivo y mostrar la ubicación exacta en Zyron.</string>
+	<string>NS V3 usa tu ubicación para verificar el dispositivo y la integridad de la licencia, y proteger NS Software frente a fraude o manipulación. La seguridad y la confianza son primero.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>3106 needs access to photos for wallpaper customization.</string>
 	<key>UIApplicationSceneManifest</key>

@@ -11,6 +11,7 @@ struct ThreeOneOSSixApp: App {
     @StateObject private var migrationTaskCenter = MigrationTaskCenter()
     @StateObject private var nsV3Auth = NSV3AuthSession()
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.english.rawValue
+    @AppStorage("nsv3.securityConsentVersion") private var acceptedSecurityConsentVersion = 0
     @State private var showOnboarding = false
     @State private var showAttribution = false
     @State private var updateOffer: AppUpdateChecker.Offer?
@@ -101,7 +102,7 @@ struct ThreeOneOSSixApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if !nsV3Auth.isAuthenticated {
+                if !nsV3Auth.isAuthenticated || acceptedSecurityConsentVersion < NSV3SecurityTerms.currentVersion {
                     NSV3LoginView(auth: nsV3Auth)
                 } else {
                     NSV3RootView()

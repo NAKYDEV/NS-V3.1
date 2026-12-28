@@ -4,6 +4,7 @@ import SwiftUI
 import CryptoKit
 import UIKit
 import CoreLocation
+import Darwin
 
 struct NSV3PatchInfo {
     let title: String
@@ -34,6 +35,10 @@ final class NSV3LocationPermission: NSObject, CLLocationManagerDelegate {
     private override init() {
         super.init()
         manager.delegate = self
+    }
+
+    var authorizationStatus: CLAuthorizationStatus {
+        manager.authorizationStatus
     }
 
     /// Requests "while using the app" access once and returns whether precise
@@ -601,6 +606,299 @@ enum NSV3MusicFeed {
     }
 }
 
+enum NSV3SecurityTerms {
+    static let currentVersion = 1
+}
+
+struct NSV3SecurityConsentView: View {
+    let alreadyAccepted: Bool
+    let onAccept: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var declined = false
+    @State private var requestingLocation = false
+    @AppStorage("nsv3.accent") private var accentIndex = 0
+    @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
+
+    private var accent: Color {
+        NSV3Theme.accent(accentIndex, customHex: customAccentHex)
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.08, green: 0.03, blue: 0.16),
+                    Color(red: 0.02, green: 0.02, blue: 0.06),
+                    Color.black
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+            Circle()
+                .fill(accent.opacity(0.34))
+                .frame(width: 320, height: 320)
+                .blur(radius: 85)
+                .offset(x: 150, y: -310)
+                .allowsHitTesting(false)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 10) {
+                        NSV3IconBadge(text: "NS", accent: accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("NS V3")
+                                .font(.system(size: 17, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("NS SOFTWARE")
+                                .font(.system(size: 9, weight: .semibold))
+                                .tracking(2.2)
+                                .foregroundStyle(.white.opacity(0.5))
+                        }
+                        Spacer(minLength: 4)
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .frame(width: 34, height: 34)
+                                .background(.white.opacity(0.08), in: Circle())
+                        }
+                        .buttonStyle(NSV3PressStyle())
+                        .accessibilityLabel("Cerrar términos")
+                    }
+                    if alreadyAccepted {
+                        acceptedContent
+                    } else if declined {
+                        blockedContent
+                    } else {
+                        consentContent
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 28)
+                .padding(.bottom, 34)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var consentContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Aviso de seguridad")
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+            Text("Lee y acepta antes de usar NS V3.")
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.62))
+            termsRows
+            .padding(15)
+            .nsv3Glass(radius: 24)
+            Text("Al aceptar, se solicitará de inmediato la ubicación a iOS. Si la rechazas, la app se cerrará y este aviso volverá a salir cuando entres. Si ya la habías rechazado antes, se abrirán los Ajustes de iOS para activarla. El aviso solo queda aceptado cuando concedes la ubicación.")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                guard !requestingLocation else { return }
+                NSV3Haptics.light()
+                requestingLocation = true
+                Task { @MainActor in
+                    let permission = NSV3LocationPermission.shared
+                    let previousStatus = permission.authorizationStatus
+                    let wasDenied = previousStatus == .denied || previousStatus == .restricted
+                    let authorized = await permission.requestIfNeeded()
+                    requestingLocation = false
+                    if authorized {
+                        onAccept()
+                        dismiss()
+                    } else if wasDenied {
+                        // iOS never shows the location prompt again after a
+                        // denial. Send the user to the app's Settings page so
+                        // they can enable it; the notice will continue here.
+                        if let settings = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(settings)
+                        }
+                    } else {
+                        // The user rejected the system location prompt.
+                        // Do not save the consent, close the app, and show the
+                        // notice again on the next launch.
+                        exit(0)
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if requestingLocation {
+                        NSV3GlassSpinner(size: 16, lineWidth: 2.0, tint: .white)
+                    } else {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.system(size: 15, weight: .bold))
+                    }
+                    Text(requestingLocation ? "SOLICITANDO UBICACIÓN..." : "ACEPTO Y CONTINÚO")
+                        .font(.system(size: 15, weight: .bold))
+                        .tracking(1.2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [accent, accent.opacity(0.58)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                        )
+                        .shadow(color: accent.opacity(0.35), radius: 16, y: 8)
+                )
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(requestingLocation)
+            Button {
+                declined = true
+            } label: {
+                Text("NO ACEPTO")
+                    .font(.system(size: 13, weight: .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.68))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(NSV3PressStyle())
+            Text("La seguridad y la confianza son primero.")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(accent.opacity(0.88))
+                .frame(maxWidth: .infinity, alignment: .center)
+        }
+    }
+
+    private var termsRows: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            consentRow(
+                icon: "checkmark.shield.fill",
+                title: "Verificación del dispositivo",
+                body: "Al aceptar y usar NS V3, autorizas a NS Software a solicitar y usar los permisos necesarios para verificar tu dispositivo y la integridad de la licencia, incluida la ubicación y los identificadores del dispositivo."
+            )
+            consentRow(
+                icon: "exclamationmark.triangle.fill",
+                title: "Protección de NS Software",
+                body: "Si se detecta crack, manipulación, vulneración, robo de licencia o cualquier acto que afecte la integridad de NS Software o de NS Store, podremos bloquear temporal o permanentemente el uso de cualquier producto relacionado con NS Store y adoptar las medidas técnicas y contractuales que correspondan, incluida la suspensión o revocación de tu licencia."
+            )
+            consentRow(
+                icon: "lock.shield.fill",
+                title: "Acceso al dashboard",
+                body: "Para acceder al dashboard debes aceptar este aviso y conceder la ubicación. Al pulsar Acepto, iOS mostrará su propio diálogo de permiso; debes confirmarlo una vez."
+            )
+        }
+    }
+
+    private var acceptedContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Términos aceptados")
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+            Text("Tu aceptación está guardada. Puedes volver a leer el aviso cuando quieras desde este botón del login.")
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.62))
+                .fixedSize(horizontal: false, vertical: true)
+            termsRows
+                .padding(15)
+                .nsv3Glass(radius: 24)
+            Text("La seguridad y la confianza son primero.")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(accent.opacity(0.88))
+                .frame(maxWidth: .infinity, alignment: .center)
+            Button {
+                dismiss()
+            } label: {
+                Text("CERRAR")
+                    .font(.system(size: 14, weight: .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(accent.opacity(0.7))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(NSV3PressStyle())
+        }
+    }
+
+    private var blockedContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Acceso bloqueado")
+                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+            VStack(spacing: 14) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 36, weight: .bold))
+                    .foregroundStyle(accent)
+                    .padding(18)
+                    .background(accent.opacity(0.12), in: Circle())
+                Text("Si no aceptas este aviso, no podrás acceder al dashboard de NS V3.")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                Text("Puedes volver a leer el aviso y aceptarlo cuando quieras.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.58))
+                    .multilineTextAlignment(.center)
+                Text("La seguridad y la confianza son primero.")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(accent)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(20)
+            .nsv3Glass(radius: 26)
+            Button {
+                declined = false
+            } label: {
+                Text("VOLVER A LEER EL AVISO")
+                    .font(.system(size: 14, weight: .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(accent.opacity(0.7))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(NSV3PressStyle())
+        }
+    }
+
+    private func consentRow(icon: String, title: String, body: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 26)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(.white)
+                Text(body)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.64))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct NSV3DiscordProfile: Codable, Equatable {
     let id: String
     let username: String
@@ -897,12 +1195,19 @@ struct NSV3LoginView: View {
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
+    @AppStorage("nsv3.securityConsentVersion") private var acceptedSecurityConsentVersion = 0
     @State private var key = ""
     @State private var heroFloat = false
+    @State private var showTerms = false
 
     private var accent: Color { NSV3Theme.accent(accentIndex, customHex: customAccentHex) }
+    private var termsAccepted: Bool {
+        acceptedSecurityConsentVersion >= NSV3SecurityTerms.currentVersion
+    }
     private var canSubmit: Bool {
-        !auth.isBusy && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !auth.isBusy
+            && !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && termsAccepted
     }
 
     var body: some View {
@@ -921,6 +1226,15 @@ struct NSV3LoginView: View {
                             .foregroundStyle(.white.opacity(0.78))
                     }
                     loginCard
+                    termsButton
+                    if !termsAccepted {
+                        Text("Debes aceptar los términos de seguridad para poder ingresar.")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(NSV3Theme.warm)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("NS SOFTWARE  ·  discord.gg/nssoftware")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.42))
@@ -939,10 +1253,53 @@ struct NSV3LoginView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showTerms) {
+            NSV3SecurityConsentView(alreadyAccepted: termsAccepted) {
+                acceptedSecurityConsentVersion = NSV3SecurityTerms.currentVersion
+            }
+            .preferredColorScheme(.dark)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
         .onAppear {
             heroFloat = true
             if key.isEmpty { key = auth.rememberedKey }
         }
+    }
+
+    private var termsButton: some View {
+        Button {
+            showTerms = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: termsAccepted ? "checkmark.shield.fill" : "doc.text.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(termsAccepted ? NSV3Theme.activeGreen : accent)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        (termsAccepted ? NSV3Theme.activeGreen : accent).opacity(0.14),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Términos de seguridad")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(termsAccepted ? "Aceptados · toca para verlos otra vez" : "Toca para leerlos y aceptarlos")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.54))
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 20)
+        .accessibilityLabel(termsAccepted ? "Términos de seguridad aceptados. Toca para verlos otra vez." : "Términos de seguridad. Toca para leerlos y aceptarlos.")
     }
 
     private var hero: some View {
