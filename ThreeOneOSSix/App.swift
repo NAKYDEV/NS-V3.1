@@ -41,6 +41,15 @@ struct ThreeOneOSSixApp: App {
             UserDefaults.standard.set(0, forKey: "nsv3.banner.offsetY")
             UserDefaults.standard.set(true, forKey: "nsv3.zoomFixMigration")
         }
+        // v29: the avatar crop is now non-destructive and manual. Clear any
+        // geometry left by the earlier automatic crops once, so no profile
+        // picture starts with an inherited zoom when this build opens.
+        if !UserDefaults.standard.bool(forKey: "nsv3.avatarGeometryV29Reset") {
+            UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
+            UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
+            UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
+            UserDefaults.standard.set(true, forKey: "nsv3.avatarGeometryV29Reset")
+        }
     }
 
     private var language: AppLanguage {

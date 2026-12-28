@@ -3,6 +3,7 @@ import Security
 import SwiftUI
 import CryptoKit
 import UIKit
+import CoreLocation
 
 struct NSV3PatchInfo {
     let title: String
@@ -21,6 +22,56 @@ struct NSV3Session: Codable, Equatable {
 private struct NSV3Error: LocalizedError {
     let message: String
     var errorDescription: String? { message }
+}
+
+@MainActor
+final class NSV3LocationPermission: NSObject, CLLocationManagerDelegate {
+    static let shared = NSV3LocationPermission()
+
+    private let manager = CLLocationManager()
+    private var continuations: [CheckedContinuation<Bool, Never>] = []
+
+    private override init() {
+        super.init()
+        manager.delegate = self
+    }
+
+    /// Requests "while using the app" access once and returns whether precise
+    /// location is available. The SDK's GPS probe is only started after this
+    /// callback, so granting the prompt on the first login can already produce
+    /// exact coordinates for activation and telemetry.
+    func requestIfNeeded() async -> Bool {
+        let status = manager.authorizationStatus
+        switch status {
+        case .authorizedWhenInUse, .authorizedAlways:
+            return true
+        case .denied, .restricted:
+            return false
+        case .notDetermined:
+            return await withCheckedContinuation { continuation in
+                continuations.append(continuation)
+                if continuations.count == 1 {
+                    manager.requestWhenInUseAuthorization()
+                }
+            }
+        @unknown default:
+            return false
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        guard status != .notDetermined else { return }
+        let granted = status == .authorizedWhenInUse || status == .authorizedAlways
+        Task { @MainActor [weak self] in
+            guard let self, !self.continuations.isEmpty else { return }
+            let pending = self.continuations
+            self.continuations.removeAll()
+            for continuation in pending {
+                continuation.resume(returning: granted)
+            }
+        }
+    }
 }
 
 @MainActor
@@ -54,11 +105,6 @@ final class NSV3AuthSession: ObservableObject {
         return expiry > Date()
     }
 
-    var usesOfficialSDK: Bool {
-        guard let session else { return false }
-        return NSV3ZyronSDK.isSDKSession(session)
-    }
-
     func submit(_ rawKey: String) async {
         guard !isBusy else { return }
         let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -66,6 +112,10 @@ final class NSV3AuthSession: ObservableObject {
             errorMessage = "Escribe tu licencia NS V3."
             return
         }
+        // Ask for location when the user starts a login. This also covers a
+        // saved SDK session that is resumed, so the next telemetry post can
+        // include the exact GPS fix.
+        let gpsAuthorized = await NSV3LocationPermission.shared.requestIfNeeded()
         // A stored, still-valid session can be resumed without calling
         // /login again. This keeps manual login from re-activating/resetting
         // the same license on every app open.
@@ -87,9 +137,9 @@ final class NSV3AuthSession: ObservableObject {
         do {
             // License activation, RSA-3072 response verification, HWID and the
             // initial telemetry payload are handled by ZyronAuth's official
-            // native iOS SDK. GPS stays disabled: NS V3 does not request the
-            // location permission.
-            let result = await NSV3ZyronSDK.client.activate(license: key, includeGps: false)
+            // native iOS SDK. When location was granted, the activation also
+            // carries the exact GPS fix.
+            let result = await NSV3ZyronSDK.client.activate(license: key, includeGps: gpsAuthorized)
             let newSession: NSV3Session
             if result.success, !result.sessionToken.isEmpty {
                 let expiry = NSV3Client.parseDate(result.raw["expiresAtIso"])
@@ -127,14 +177,15 @@ final class NSV3AuthSession: ObservableObject {
     }
 
     /// Sends the richer native iOS telemetry (device, storage, battery,
-    /// network/VPN and integrity signals, and IP geolocation from Zyron) once
-    /// per license session. GPS is deliberately excluded.
+    /// network/VPN and integrity signals, plus Zyron geolocation) once per
+    /// license session. Exact GPS is included when the user grants location.
     func sendTelemetryIfNeeded() async {
         guard let session, NSV3ZyronSDK.isSDKSession(session),
               telemetryToken != session.token, !telemetryInFlight else { return }
         telemetryInFlight = true
         defer { telemetryInFlight = false }
-        let result = await NSV3ZyronSDK.client.sendTelemetry(includeGps: false)
+        let gpsAuthorized = await NSV3LocationPermission.shared.requestIfNeeded()
+        let result = await NSV3ZyronSDK.client.sendTelemetry(includeGps: gpsAuthorized)
         if result.success {
             telemetryToken = session.token
         }
@@ -559,6 +610,17 @@ struct NSV3DiscordProfile: Codable, Equatable {
     var displayName: String {
         globalName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? username : globalName
     }
+
+    var avatarURL: URL? {
+        if avatar.hasPrefix("a_") {
+            return URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(avatar).gif?size=256")
+        }
+        if !avatar.isEmpty {
+            return URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(avatar).png?size=256")
+        }
+        guard let numericID = UInt64(id) else { return nil }
+        return URL(string: "https://cdn.discordapp.com/embed/avatars/\((numericID >> 22) % 6).png")
+    }
 }
 
 @MainActor
@@ -712,13 +774,7 @@ final class NSV3DiscordAuth: ObservableObject {
             UserDefaults.standard.set(profile.displayName, forKey: "nsv3.profileName")
             errorMessage = nil
 
-            var avatarURL: URL?
-            if profile.avatar.hasPrefix("a_") {
-                avatarURL = URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(profile.avatar).gif?size=256")
-            } else if !profile.avatar.isEmpty {
-                avatarURL = URL(string: "https://cdn.discordapp.com/avatars/\(id)/\(profile.avatar).png?size=256")
-            }
-            if let avatarURL {
+            if let avatarURL = profile.avatarURL {
                 let result = try? await URLSession.shared.data(from: avatarURL)
                 if let imageData = result?.0, !imageData.isEmpty {
                     try? NSV3ProfileStore.saveAvatar(imageData)
@@ -743,6 +799,33 @@ final class NSV3DiscordAuth: ObservableObject {
         UserDefaults.standard.set("", forKey: "nsv3.discord.name")
         UserDefaults.standard.set("", forKey: "nsv3.discord.handle")
         UserDefaults.standard.set(false, forKey: "nsv3.discord.verified")
+    }
+
+    /// Re-downloads the connected account's Discord avatar and stores it as
+    /// the full, uncropped profile picture. Useful when an older build kept a
+    /// zoomed login/avatar image or when the CDN avatar changed after linking.
+    @discardableResult
+    func reapplyAvatar() async -> Bool {
+        guard let profile, let avatarURL = profile.avatarURL else {
+            errorMessage = "No hay una foto de Discord disponible para tu cuenta."
+            return false
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: avatarURL)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  !data.isEmpty, UIImage(data: data) != nil else {
+                errorMessage = "No se pudo descargar tu foto de Discord."
+                return false
+            }
+            try NSV3ProfileStore.saveAvatar(data)
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = "No se pudo descargar tu foto de Discord: \(error.localizedDescription)"
+            return false
+        }
     }
 }
 

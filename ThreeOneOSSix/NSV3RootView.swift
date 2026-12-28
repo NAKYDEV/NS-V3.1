@@ -407,7 +407,8 @@ enum NSV3ProfileStore {
 }
 
 struct NSV3ProfileImageView: UIViewRepresentable {
-    let data: Data?
+    var data: Data? = nil
+    var image: UIImage? = nil
     var zoom: CGFloat = 1
     var offsetX: CGFloat = 0
     var offsetY: CGFloat = 0
@@ -422,18 +423,32 @@ struct NSV3ProfileImageView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIImageView, context: Context) {
-        view.image = NSV3ProfileStore.image(for: data)
+        if let image {
+            view.image = image
+        } else {
+            view.image = NSV3ProfileStore.image(for: data)
+        }
         view.transform = CGAffineTransform(scaleX: zoom, y: zoom)
             .concatenating(CGAffineTransform(translationX: offsetX * baseSize, y: offsetY * baseSize))
+        view.startAnimating()
     }
 }
 
 struct NSV3ProfileAvatar: View {
     let size: CGFloat
     @AppStorage("nsv3.avatarRevision") private var revision = 0
+    @AppStorage("nsv3.avatar.zoom") private var zoom = 1.0
+    @AppStorage("nsv3.avatar.offsetX") private var offsetX = 0.0
+    @AppStorage("nsv3.avatar.offsetY") private var offsetY = 0.0
 
     var body: some View {
-        NSV3ProfileImageView(data: NSV3ProfileStore.avatarData())
+        NSV3ProfileImageView(
+            data: NSV3ProfileStore.avatarData(),
+            zoom: CGFloat(zoom),
+            offsetX: CGFloat(offsetX),
+            offsetY: CGFloat(offsetY),
+            baseSize: size
+        )
             .frame(width: size, height: size)
             .clipShape(Circle())
             .id(revision)
@@ -441,8 +456,11 @@ struct NSV3ProfileAvatar: View {
 }
 
 struct NSV3DiscordAvatarView: UIViewRepresentable {
+    var url: URL? = nil
+
     final class Coordinator {
-        var loaded = false
+        var loadedURL: URL?
+        var task: URLSessionDataTask?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -456,13 +474,44 @@ struct NSV3DiscordAvatarView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIImageView, context: Context) {
-        guard !context.coordinator.loaded else { return }
+        let coordinator = context.coordinator
+        if let url {
+            if coordinator.loadedURL == url { return }
+            coordinator.loadedURL = url
+            coordinator.task?.cancel()
+            loadBundledImage(into: view)
+            let task = URLSession.shared.dataTask(with: url) { data, response, _ in
+                guard let data,
+                      (response as? HTTPURLResponse)?.statusCode == 200,
+                      let image = NSV3GIFLoader.animatedImage(data: data) else { return }
+                DispatchQueue.main.async {
+                    guard coordinator.loadedURL == url else { return }
+                    view.image = image
+                    view.startAnimating()
+                }
+            }
+            coordinator.task = task
+            task.resume()
+        } else {
+            coordinator.loadedURL = nil
+            coordinator.task?.cancel()
+            loadBundledImage(into: view)
+        }
+    }
+
+    static func dismantleUIView(_ view: UIImageView, coordinator: Coordinator) {
+        coordinator.task?.cancel()
+    }
+
+    private func loadBundledImage(into view: UIImageView) {
         if let data = NSDataAsset(name: "NSV3DiscordAvatar")?.data {
             view.image = NSV3GIFLoader.animatedImage(data: data)
+        } else if let fallback = UIImage(named: "NSV3DiscordDev") {
+            view.image = fallback
         } else {
-            view.image = UIImage(named: "NSV3DiscordDev")
+            view.image = UIImage(systemName: "person.crop.circle.fill")
         }
-        context.coordinator.loaded = true
+        view.startAnimating()
     }
 }
 
@@ -2048,12 +2097,10 @@ struct NSV3SettingsView: View {
                 }
                 do {
                     try NSV3ProfileStore.saveAvatar(data)
-                    NSV3Haptics.success()
-                    notifications.show(
-                        title: "Foto de perfil actualizada",
-                        message: "La nueva foto ya se ve en Inicio y Ajustes.",
-                        style: .success
-                    )
+                    avatarZoom = 1
+                    avatarOffsetX = 0
+                    avatarOffsetY = 0
+                    showAvatarCrop = true
                 } catch {
                     notifications.show(
                         title: "No se pudo guardar la foto",
@@ -2095,16 +2142,21 @@ struct NSV3SettingsView: View {
         .fullScreenCover(isPresented: $showAvatarCrop) {
             NSV3CropAdjustView(
                 title: "Ajustar foto de perfil",
-                image: NSV3ProfileStore.avatarData().flatMap { UIImage(data: $0) },
+                image: NSV3ProfileStore.avatarData().flatMap { NSV3GIFLoader.animatedImage(data: $0) },
                 accent: accent,
                 isCircle: true,
                 aspectRatio: 1,
-                onApply: { cropped in
-                    if let data = cropped.pngData() { try? NSV3ProfileStore.saveAvatar(data) }
-                },
                 zoom: $avatarZoom,
                 offsetX: $avatarOffsetX,
                 offsetY: $avatarOffsetY
+            )
+        }
+        .onChange(of: showAvatarCrop) { presented in
+            guard !presented else { return }
+            notifications.show(
+                title: "Foto de perfil actualizada",
+                message: "El encuadre ya se ve en Inicio y Ajustes.",
+                style: .success
             )
         }
     }
@@ -2251,6 +2303,25 @@ struct NSV3SettingsView: View {
         }
     }
 
+    @MainActor
+    private func refreshDiscordAvatar() async {
+        let updated = await discordAuth.reapplyAvatar()
+        if updated {
+            NSV3Haptics.success()
+            notifications.show(
+                title: "Foto de Discord actualizada",
+                message: "Tu foto de Discord ya se ve sin recortes automáticos.",
+                style: .success
+            )
+        } else if let error = discordAuth.errorMessage {
+            notifications.show(
+                title: "No se pudo usar la foto de Discord",
+                message: error,
+                style: .info
+            )
+        }
+    }
+
     private var accountCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 12) {
@@ -2381,17 +2452,6 @@ struct NSV3SettingsView: View {
             Text(expiryLine)
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.56))
-            HStack(spacing: 7) {
-                Image(systemName: auth.usesOfficialSDK ? "checkmark.shield.fill" : "shield.lefthalf.filled")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(auth.usesOfficialSDK ? NSV3Theme.activeGreen : accent)
-                Text(auth.usesOfficialSDK
-                     ? "SDK ZyronAuth iOS activo · HWID persistente"
-                     : "SDK ZyronAuth iOS en modo compatible · HWID anterior")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.64))
-                Spacer(minLength: 4)
-            }
             if discordAuth.profile != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill")
@@ -2437,6 +2497,30 @@ struct NSV3SettingsView: View {
                     .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                 }
                 .buttonStyle(NSV3PressStyle())
+            }
+            if discordAuth.profile != nil {
+                Button {
+                    Task { await refreshDiscordAvatar() }
+                } label: {
+                    HStack(spacing: 7) {
+                        if discordAuth.isBusy {
+                            NSV3GlassSpinner(size: 13, lineWidth: 1.7)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text("Usar mi foto de Discord")
+                        Spacer(minLength: 4)
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(discordAuth.isBusy)
             }
             if let error = discordAuth.errorMessage, !error.isEmpty {
                 Text(error)
@@ -2625,7 +2709,7 @@ struct NSV3SettingsView: View {
             ForEach(NSV3Developers.entries) { developer in
                 Link(destination: developer.url) {
                     HStack(spacing: 11) {
-                        NSV3DiscordAvatarView()
+                        NSV3DiscordAvatarView(url: developerAvatarURL(for: developer))
                             .frame(width: 48, height: 48)
                             .clipShape(Circle())
                             .overlay(
@@ -2639,10 +2723,10 @@ struct NSV3SettingsView: View {
                                 )
                             )
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(developer.name)
+                            Text(developerDisplayName(developer))
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.white)
-                            Text(developer.handle)
+                            Text(developerHandle(developer))
                                 .font(.system(size: 10))
                                 .foregroundStyle(.white.opacity(0.52))
                         }
@@ -2659,6 +2743,26 @@ struct NSV3SettingsView: View {
                 .nsv3Glass(radius: 22)
             }
         }
+    }
+
+    private func matchedDeveloperProfile(_ developer: NSV3Developer) -> NSV3DiscordProfile? {
+        guard let profile = discordAuth.profile, profile.id == developer.id else { return nil }
+        return profile
+    }
+
+    private func developerAvatarURL(for developer: NSV3Developer) -> URL? {
+        matchedDeveloperProfile(developer)?.avatarURL
+    }
+
+    private func developerDisplayName(_ developer: NSV3Developer) -> String {
+        guard let profile = matchedDeveloperProfile(developer) else { return developer.name }
+        let name = profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? developer.name : name
+    }
+
+    private func developerHandle(_ developer: NSV3Developer) -> String {
+        guard let profile = matchedDeveloperProfile(developer) else { return developer.handle }
+        return "@\(profile.username)"
     }
 
     @ViewBuilder
@@ -3562,15 +3666,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.28"
-    static let build = 28
+    static let version = "3.29"
+    static let build = 29
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "SDK oficial de ZyronAuth para iOS: licencia, HWID persistente, telemetría y descargas en streaming.",
-        "Música rediseñada: pista anterior y siguiente, play/pausa y lista desplegable con todo el catálogo.",
-        "Discord con Authorization Code + PKCE.",
-        "Fotos de perfil sin zoom automático; login y portada restaurados.",
-        "Botones con rebote, indicadores de carga Liquid Glass y confirmación visual al guardar fotos."
+        "Editor manual de foto circular: elige la zona y ajusta el zoom sin recortes automáticos.",
+        "La foto y el nombre de Discord en DEVS se cargan desde tu perfil conectado, con GIF animado.",
+        "GPS exacto: la app solicita ubicación al iniciar sesión y la envía con la telemetría del SDK.",
+        "SDK oficial de ZyronAuth para iOS y Discord con Authorization Code + PKCE.",
+        "Ajustes más limpio, sin la línea técnica del SDK."
     ]
 }
 
@@ -4591,7 +4695,6 @@ struct NSV3CropAdjustView: View {
     let accent: Color
     let isCircle: Bool
     let aspectRatio: CGFloat
-    var onApply: ((UIImage) -> Void)? = nil
     @Binding var zoom: Double
     @Binding var offsetX: Double
     @Binding var offsetY: Double
@@ -4619,16 +4722,13 @@ struct NSV3CropAdjustView: View {
                         .foregroundStyle(.white)
                     Spacer()
                     Button("Listo") {
-                        if let onApply, let image, let cropped = renderedCrop(image) {
-                            onApply(cropped)
-                        }
                         NSV3Haptics.success()
                         dismiss()
                     }
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(accent)
                 }
-                Text("Arrastra la imagen para elegir la parte que se verá y ajusta el zoom.")
+                Text("Arrastra la foto para elegir la zona y ajusta el zoom. Pulsa Listo para guardar el encuadre.")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.55))
                 GeometryReader { geo in
@@ -4638,10 +4738,24 @@ struct NSV3CropAdjustView: View {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .fill(Color.white.opacity(0.05))
                         if let image {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
+                            if isCircle {
+                                // Preview and avatar share the same UIKit
+                                // renderer so the chosen area is exactly what
+                                // appears in Inicio, Ajustes and Discord.
+                                NSV3ProfileImageView(
+                                    image: image,
+                                    zoom: CGFloat(zoom),
+                                    offsetX: CGFloat(offsetX),
+                                    offsetY: CGFloat(offsetY),
+                                    baseSize: width
+                                )
                                 .frame(width: width, height: height)
+                            } else {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: width, height: height)
+                            }
                         } else {
                             Image(systemName: "photo")
                                 .font(.system(size: 32))
@@ -4649,8 +4763,11 @@ struct NSV3CropAdjustView: View {
                         }
                     }
                     .frame(width: width, height: height)
-                    .scaleEffect(CGFloat(zoom))
-                    .offset(x: CGFloat(offsetX) * width, y: CGFloat(offsetY) * height)
+                    .scaleEffect(isCircle ? 1 : CGFloat(zoom))
+                    .offset(
+                        x: isCircle ? 0 : CGFloat(offsetX) * width,
+                        y: isCircle ? 0 : CGFloat(offsetY) * height
+                    )
                     .frame(width: width, height: height)
                     .clipShape(previewShape)
                     .clipped()
@@ -4704,21 +4821,4 @@ struct NSV3CropAdjustView: View {
         .preferredColorScheme(.dark)
     }
 
-    private func renderedCrop(_ image: UIImage) -> UIImage? {
-        let output = CGSize(width: 512, height: 512)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = false
-        let renderer = UIGraphicsImageRenderer(size: output, format: format)
-        return renderer.image { _ in
-            let fillScale = max(output.width / image.size.width, output.height / image.size.height)
-            let drawSize = CGSize(width: image.size.width * fillScale * CGFloat(zoom),
-                                  height: image.size.height * fillScale * CGFloat(zoom))
-            let origin = CGPoint(
-                x: (output.width - drawSize.width) / 2 + CGFloat(offsetX) * output.width,
-                y: (output.height - drawSize.height) / 2 + CGFloat(offsetY) * output.height
-            )
-            image.draw(in: CGRect(origin: origin, size: drawSize))
-        }
-    }
 }
