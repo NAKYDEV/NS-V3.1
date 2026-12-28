@@ -35,12 +35,15 @@ final class NSV3AuthSession: ObservableObject {
     private static let service = "com.nssoftware.nsv3.session.v1"
     private static let sessionAccount = "session"
     private static let rememberedKeyAccount = "remembered-license-key-v1"
+    private var telemetryToken = ""
+    private var telemetryInFlight = false
 
     init() {
         rememberedKey = Self.readRememberedKey() ?? ""
         let autoLogin = UserDefaults.standard.bool(forKey: "nsv3.autoLogin")
         if autoLogin, let stored = Self.readSession(), Self.isUsable(stored) {
             session = stored
+            NSV3ZyronSDK.adopt(stored)
             isAuthenticated = true
         }
     }
@@ -49,6 +52,11 @@ final class NSV3AuthSession: ObservableObject {
         guard !session.token.isEmpty else { return false }
         guard let expiry = session.licenseExpiry else { return true }
         return expiry > Date()
+    }
+
+    var usesOfficialSDK: Bool {
+        guard let session else { return false }
+        return NSV3ZyronSDK.isSDKSession(session)
     }
 
     func submit(_ rawKey: String) async {
@@ -63,6 +71,7 @@ final class NSV3AuthSession: ObservableObject {
         // the same license on every app open.
         if key == rememberedKey, let stored = Self.readSession(), Self.isUsable(stored) {
             session = stored
+            NSV3ZyronSDK.adopt(stored)
             errorMessage = nil
             statusMessage = ""
             isAuthenticated = true
@@ -76,8 +85,33 @@ final class NSV3AuthSession: ObservableObject {
             if !isAuthenticated { statusMessage = "" }
         }
         do {
-            let hwid = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
-            let newSession = try await NSV3Client.login(key: key, hwid: hwid)
+            // License activation, RSA-3072 response verification, HWID and the
+            // initial telemetry payload are handled by ZyronAuth's official
+            // native iOS SDK. GPS stays disabled: NS V3 does not request the
+            // location permission.
+            let result = await NSV3ZyronSDK.client.activate(license: key, includeGps: false)
+            let newSession: NSV3Session
+            if result.success, !result.sessionToken.isEmpty {
+                let expiry = NSV3Client.parseDate(result.raw["expiresAtIso"])
+                    ?? NSV3Client.parseDate(result.expiresAt)
+                newSession = NSV3Session(
+                    token: result.sessionToken,
+                    hwid: NSV3ZyronSDK.hwid,
+                    licenseExpiry: expiry
+                )
+            } else if result.status == .hwidMismatch,
+                      let legacyHWID = UIDevice.current.identifierForVendor?.uuidString,
+                      let legacySession = try? await NSV3Client.login(key: key, hwid: legacyHWID) {
+                // Licenses activated by NS V3 <= 3.27 are bound to the old
+                // identifierForVendor HWID. Zyron requires an admin HWID reset
+                // before they can move to the SDK's Keychain-persistent HWID;
+                // keep those users signed in through the signed legacy client
+                // instead of locking them out after this update.
+                newSession = legacySession
+            } else {
+                throw NSV3Error(message: Self.loginErrorMessage(for: result))
+            }
+            NSV3ZyronSDK.adopt(newSession)
             Self.writeRememberedKey(key)
             rememberedKey = key
             statusMessage = "Descargando archivos de NS V3..."
@@ -86,12 +120,47 @@ final class NSV3AuthSession: ObservableObject {
             session = newSession
             statusMessage = "Parches instalados: \(count) de \(NSV3Patches.entries.count)."
             isAuthenticated = true
+            Task { await self.sendTelemetryIfNeeded() }
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 
+    /// Sends the richer native iOS telemetry (device, storage, battery,
+    /// network/VPN and integrity signals, and IP geolocation from Zyron) once
+    /// per license session. GPS is deliberately excluded.
+    func sendTelemetryIfNeeded() async {
+        guard let session, NSV3ZyronSDK.isSDKSession(session),
+              telemetryToken != session.token, !telemetryInFlight else { return }
+        telemetryInFlight = true
+        defer { telemetryInFlight = false }
+        let result = await NSV3ZyronSDK.client.sendTelemetry(includeGps: false)
+        if result.success {
+            telemetryToken = session.token
+        }
+    }
+
+    private static func loginErrorMessage(for result: ZyronIOSResult) -> String {
+        switch result.status {
+        case .invalidKey: return "La licencia no existe o no es válida."
+        case .expired: return "La licencia ha vencido."
+        case .banned: return "La licencia está bloqueada."
+        case .hwidMismatch: return "Esta licencia está vinculada a otro dispositivo."
+        case .versionBlocked: return "Zyron bloqueó esta versión de la aplicación."
+        case .tamperDetected: return "La respuesta de Zyron no pasó la verificación de seguridad."
+        case .networkError:
+            return result.message.isEmpty
+                ? "No se pudo conectar con Zyron. Revisa tu conexión."
+                : "No se pudo conectar con Zyron: \(result.message)"
+        case .error, .ok:
+            return result.message.isEmpty ? "Zyron no autorizó la licencia." : result.message
+        }
+    }
+
     func logout() {
+        NSV3ZyronSDK.adopt(nil)
+        telemetryToken = ""
+        telemetryInFlight = false
         Self.deleteSession()
         session = nil
         isAuthenticated = false
@@ -177,7 +246,7 @@ private enum NSV3Client {
         return NSV3Session(token: token, hwid: hwid, licenseExpiry: expiry)
     }
 
-    static func fetchFile(fileId: String, session: NSV3Session) async throws -> Data {
+    static func fetchFileLegacy(fileId: String, session: NSV3Session) async throws -> Data {
         let fields: [String: Any] = [
             "fileId": fileId,
             "hwid": session.hwid,
@@ -191,6 +260,10 @@ private enum NSV3Client {
             throw NSV3Error(message: "El Cloud Loader no devolvió el archivo.")
         }
         return data
+    }
+
+    static func fetchFile(fileId: String, session: NSV3Session) async throws -> Data {
+        try await NSV3ZyronSDK.fetchFile(fileId: fileId, session: session)
     }
 
     static func onlineCheck(session: NSV3Session) async -> Bool {
@@ -285,7 +358,7 @@ private enum NSV3Client {
         return signed
     }
 
-    private static func parseDate(_ value: Any?) -> Date? {
+    static func parseDate(_ value: Any?) -> Date? {
         guard let text = value as? String, !text.isEmpty else { return nil }
         let iso = ISO8601DateFormatter()
         if let date = iso.date(from: text) { return date }
@@ -294,6 +367,77 @@ private enum NSV3Client {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter.date(from: text)
+    }
+}
+
+/// Small bridge between NS V3's persisted license session and ZyronAuth's
+/// official native iOS SDK. New sessions are activated with the SDK and use
+/// its streaming endpoint; legacy sessions keep working through the existing
+/// signed /api/v1/file endpoint until the license is activated again.
+enum NSV3ZyronSDK {
+    static let client = ZyronAuthIOS()
+
+    static var hwid: String { client.hwid }
+
+    static func isSDKSession(_ session: NSV3Session) -> Bool {
+        session.hwid == client.hwid && !session.token.isEmpty
+    }
+
+    static func adopt(_ session: NSV3Session?) {
+        guard let session, isSDKSession(session) else {
+            client.restoreSession("")
+            return
+        }
+        client.restoreSession(session.token)
+    }
+
+    /// Downloads through the official SDK's streaming Cloud Loader directly to
+    /// a destination file. If a legacy session is active, or the streaming
+    /// endpoint is temporarily unavailable, the signed legacy loader is used.
+    static func downloadCloudFile(fileId: String, session: NSV3Session, destination: URL) async throws {
+        let fileManager = FileManager.default
+        let directory = destination.deletingLastPathComponent()
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        if isSDKSession(session) {
+            client.restoreSession(session.token)
+            let temporary = directory.appendingPathComponent(
+                ".\(destination.lastPathComponent).\(UUID().uuidString).download"
+            )
+            try? fileManager.removeItem(at: temporary)
+            do {
+                try await client.downloadCloudFile(fileId: fileId, destinationURL: temporary)
+                try? fileManager.removeItem(at: destination)
+                try fileManager.moveItem(at: temporary, to: destination)
+                return
+            } catch {
+                try? fileManager.removeItem(at: temporary)
+            }
+        }
+
+        let data = try await NSV3Client.fetchFileLegacy(fileId: fileId, session: session)
+        try? fileManager.removeItem(at: destination)
+        try data.write(to: destination, options: .atomic)
+    }
+
+    /// In-memory variant used by patch parsing, audio playback and image
+    /// decoding. The transfer itself is streamed by the SDK to a temporary file
+    /// and only then loaded, avoiding the old base64 payload overhead.
+    static func fetchFile(fileId: String, session: NSV3Session) async throws -> Data {
+        guard isSDKSession(session) else {
+            return try await NSV3Client.fetchFileLegacy(fileId: fileId, session: session)
+        }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("NSV3Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent("\(fileId)-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        do {
+            try await downloadCloudFile(fileId: fileId, session: session, destination: temporary)
+            return try Data(contentsOf: temporary)
+        } catch {
+            return try await NSV3Client.fetchFileLegacy(fileId: fileId, session: session)
+        }
     }
 }
 
@@ -321,12 +465,23 @@ enum NSV3Patches {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    static func sha256Hex(fileAt url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            guard let chunk = try? handle.read(upToCount: 1_048_576), !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     static func installedCount() -> Int {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return 0 }
         let directory = base.appendingPathComponent("PatchProjects", isDirectory: true)
         return entries.reduce(into: 0) { count, patch in
             let file = directory.appendingPathComponent("\(patch.uuid).3105")
-            if let data = try? Data(contentsOf: file), sha256Hex(data) == patch.sha256 {
+            if sha256Hex(fileAt: file) == patch.sha256 {
                 count += 1
             }
         }
@@ -341,16 +496,26 @@ enum NSV3Patches {
         var installed = 0
         for patch in entries {
             let target = dir.appendingPathComponent("\(patch.uuid).3105")
-            if let existing = try? Data(contentsOf: target), sha256Hex(existing) == patch.sha256 {
+            if sha256Hex(fileAt: target) == patch.sha256 {
                 installed += 1
                 continue
             }
+            let temporary = dir.appendingPathComponent(".\(patch.uuid).\(UUID().uuidString).download")
             do {
-                let data = try await NSV3Client.fetchFile(fileId: patch.fileId, session: session)
-                guard sha256Hex(data) == patch.sha256 else { continue }
-                try data.write(to: target, options: .atomic)
+                try await NSV3ZyronSDK.downloadCloudFile(
+                    fileId: patch.fileId,
+                    session: session,
+                    destination: temporary
+                )
+                guard sha256Hex(fileAt: temporary) == patch.sha256 else {
+                    try? fm.removeItem(at: temporary)
+                    continue
+                }
+                try? fm.removeItem(at: target)
+                try fm.moveItem(at: temporary, to: target)
                 installed += 1
             } catch {
+                try? fm.removeItem(at: temporary)
                 log("nsv3: patch download failed \(patch.uuid): \(error.localizedDescription)")
             }
         }
@@ -360,6 +525,11 @@ enum NSV3Patches {
 
 enum NSV3Online {
     static func ping(session: NSV3Session) async -> Bool {
+        if NSV3ZyronSDK.isSDKSession(session) {
+            NSV3ZyronSDK.client.restoreSession(session.token)
+            let result = await NSV3ZyronSDK.client.initSession(includeGps: false)
+            return result.success
+        }
         await NSV3Client.onlineCheck(session: session)
     }
 }
@@ -414,17 +584,35 @@ final class NSV3DiscordAuth: ObservableObject {
         }
     }
 
+    private func base64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private func makeCodeVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return base64URL(Data(bytes))
+    }
+
     func startConnect() {
         let state = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let verifier = makeCodeVerifier()
+        let challenge = base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
         UserDefaults.standard.set(state, forKey: stateKey)
+        UserDefaults.standard.set(verifier, forKey: "nsv3.discord.oauth.verifier")
         errorMessage = nil
         var components = URLComponents(string: "https://discord.com/oauth2/authorize")!
         components.queryItems = [
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
-            URLQueryItem(name: "response_type", value: "token"),
+            URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "scope", value: "identify"),
-            URLQueryItem(name: "state", value: state)
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256")
         ]
         guard let url = components.url else {
             errorMessage = "No se pudo preparar la conexión con Discord."
@@ -441,23 +629,55 @@ final class NSV3DiscordAuth: ObservableObject {
         let isLegacyCallback = url.scheme?.lowercased() == "nsv3"
             && url.host?.lowercased() == "discord-callback"
         guard isDiscordCallback || isLegacyCallback else { return false }
-        let parts = (url.fragment ?? "").split(separator: "&")
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         var values: [String: String] = [:]
-        for part in parts {
-            let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
-            if pair.count == 2 { values[pair[0]] = pair[1].removingPercentEncoding ?? pair[1] }
-        }
+        for item in items where item.value != nil { values[item.name] = item.value }
         guard values["state"] == UserDefaults.standard.string(forKey: stateKey) else {
             errorMessage = "La respuesta de Discord no se pudo validar. Inténtalo otra vez."
             return true
         }
-        guard let token = values["access_token"], !token.isEmpty else {
-            errorMessage = "Discord no devolvió acceso a tu cuenta."
+        guard let code = values["code"], !code.isEmpty else {
+            errorMessage = "Discord no devolvió el código de autorización."
             return true
         }
-        UserDefaults.standard.set(token, forKey: tokenKey)
-        Task { await fetchProfile(token: token) }
+        Task { await exchangeCode(code) }
         return true
+    }
+
+    private func exchangeCode(_ code: String) async {
+        isBusy = true
+        defer { isBusy = false }
+        guard let verifier = UserDefaults.standard.string(forKey: "nsv3.discord.oauth.verifier"),
+              !verifier.isEmpty, let url = URL(string: "https://discord.com/api/v10/oauth2/token") else {
+            errorMessage = "No se pudo completar la autorización de Discord."
+            return
+        }
+        do {
+            var query = URLComponents()
+            query.queryItems = [
+                URLQueryItem(name: "client_id", value: clientID),
+                URLQueryItem(name: "grant_type", value: "authorization_code"),
+                URLQueryItem(name: "code", value: code),
+                URLQueryItem(name: "redirect_uri", value: redirectURI),
+                URLQueryItem(name: "code_verifier", value: verifier)
+            ]
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = query.percentEncodedQuery?.data(using: .utf8)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = json["access_token"] as? String, !token.isEmpty else {
+                errorMessage = "Discord rechazó la autorización. Inténtalo otra vez."
+                return
+            }
+            UserDefaults.standard.set(token, forKey: tokenKey)
+            UserDefaults.standard.removeObject(forKey: "nsv3.discord.oauth.verifier")
+            await fetchProfile(token: token)
+        } catch {
+            errorMessage = "No se pudo completar la autorización de Discord: \(error.localizedDescription)"
+        }
     }
 
     private func fetchProfile(token: String) async {
@@ -572,12 +792,19 @@ enum NSV3Backgrounds {
             throw NSV3Error(message: "No se pudo preparar la carpeta de fondos.")
         }
         if isAvailable(info) { return target }
-        let data = try await NSV3Client.fetchFile(fileId: info.fileId, session: session)
-        guard NSV3Patches.sha256Hex(data) == info.sha256 else {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent(".\(info.id).\(UUID().uuidString).download")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try await NSV3ZyronSDK.downloadCloudFile(
+            fileId: info.fileId,
+            session: session,
+            destination: temporary
+        )
+        guard NSV3Patches.sha256Hex(fileAt: temporary) == info.sha256 else {
             throw NSV3Error(message: "El fondo descargado no pasó la verificación.")
         }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: target, options: .atomic)
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: temporary, to: target)
         return target
     }
 }
@@ -731,13 +958,12 @@ struct NSV3LoginView: View {
                 .accessibilityLabel("Pegar key")
             }
             Button {
+                if canSubmit { NSV3Haptics.light() }
                 Task { await auth.submit(key) }
             } label: {
                 HStack(spacing: 8) {
                     if auth.isBusy {
-                        ProgressView()
-                            .tint(.white)
-                            .scaleEffect(0.8)
+                        NSV3GlassSpinner(size: 17, lineWidth: 2.0)
                     }
                     Text(auth.isBusy ? "VERIFICANDO..." : "INGRESAR")
                         .font(.system(size: 16, weight: .bold))

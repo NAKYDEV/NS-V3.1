@@ -651,6 +651,53 @@ struct NSV3PressStyle: ButtonStyle {
     }
 }
 
+enum NSV3Haptics {
+    @MainActor static func light() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    @MainActor static func medium() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    @MainActor static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+}
+
+struct NSV3GlassSpinner: View {
+    var size: CGFloat = 18
+    var lineWidth: CGFloat = 2
+    var tint: Color = .white
+    @State private var spinning = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(tint.opacity(0.18), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0.08, to: 0.78)
+                .stroke(
+                    AngularGradient(
+                        colors: [tint.opacity(0.20), tint, Color.white.opacity(0.95), tint.opacity(0.20)],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+                .shadow(color: tint.opacity(0.55), radius: 4)
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            spinning = false
+            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                spinning = true
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct NSV3Switch: View {
     let isOn: Bool
     let tint: Color
@@ -807,10 +854,11 @@ struct NSV3StatusBadges: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 if busy {
-                    ProgressView()
-                        .tint(active ? NSV3Theme.activeGreen : NSV3Theme.alertRed)
-                        .scaleEffect(0.45)
-                        .frame(width: 8, height: 8)
+                    NSV3GlassSpinner(
+                        size: 8,
+                        lineWidth: 1.3,
+                        tint: active ? NSV3Theme.activeGreen : NSV3Theme.alertRed
+                    )
                 } else {
                     Circle()
                         .fill(active ? NSV3Theme.activeGreen : NSV3Theme.alertRed)
@@ -833,7 +881,7 @@ struct NSV3StatusBadges: View {
             )
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NSV3PressStyle())
         .accessibilityLabel(title)
     }
 }
@@ -948,6 +996,7 @@ struct NSV3RootView: View {
             }
         }
         .task(id: auth.session?.token) {
+            Task { @MainActor in await auth.sendTelemetryIfNeeded() }
             await updateCenter.check(session: auth.session)
             if let notice = updateCenter.notice, notifications.current == nil {
                 notifications.show(
@@ -998,9 +1047,7 @@ struct NSV3RootView: View {
         } label: {
             HStack(spacing: 10) {
                 if appState.kernelExploitRunning {
-                    ProgressView()
-                        .tint(.white)
-                        .scaleEffect(0.8)
+                    NSV3GlassSpinner(size: 16, lineWidth: 1.8)
                 } else {
                     Image(systemName: "lock.open")
                         .font(.system(size: 15, weight: .semibold))
@@ -1051,6 +1098,7 @@ struct NSV3TabBar: View {
                         onDenied(tab)
                         return
                     }
+                    if bubbleSelection != tab { NSV3Haptics.light() }
                     // Only the tab bubble animates. The destination view swaps
                     // immediately instead of re-animating the whole app.
                     bubbleSelection = tab
@@ -1117,7 +1165,7 @@ struct NSV3TabBar: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NSV3PressStyle())
             }
         }
         .padding(6)
@@ -1159,7 +1207,7 @@ struct NSV3SegmentedPicker: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NSV3PressStyle())
             }
         }
         .padding(4)
@@ -1231,9 +1279,7 @@ struct NSV3PatchCard: View {
                     .minimumScaleFactor(0.78)
                 Spacer(minLength: 2)
                 if isBusy {
-                    ProgressView()
-                        .tint(.white)
-                        .scaleEffect(0.75)
+                    NSV3GlassSpinner(size: 18, lineWidth: 2.0)
                 } else {
                     NSV3Switch(isOn: isOn, tint: accent)
                 }
@@ -1398,7 +1444,7 @@ struct NSV3FunctionsView: View {
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NSV3PressStyle())
                 }
             }
             .padding(.vertical, 1)
@@ -1839,6 +1885,7 @@ enum NSV3Developers {
 struct NSV3SettingsView: View {
     let accent: Color
     @EnvironmentObject private var auth: NSV3AuthSession
+    @EnvironmentObject private var notifications: NSV3NotificationPresenter
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
@@ -1989,21 +2036,59 @@ struct NSV3SettingsView: View {
         }
         .onChange(of: selectedPhotoItem) { item in
             guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    try? NSV3ProfileStore.saveAvatar(data)
-                    avatarZoom = 1
-                    avatarOffsetX = 0
-                    avatarOffsetY = 0
-                    showAvatarCrop = true
+            Task { @MainActor in
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      UIImage(data: data) != nil else {
+                    notifications.show(
+                        title: "No se pudo usar la foto",
+                        message: "Elige una imagen o un GIF válido.",
+                        style: .info
+                    )
+                    return
+                }
+                do {
+                    try NSV3ProfileStore.saveAvatar(data)
+                    NSV3Haptics.success()
+                    notifications.show(
+                        title: "Foto de perfil actualizada",
+                        message: "La nueva foto ya se ve en Inicio y Ajustes.",
+                        style: .success
+                    )
+                } catch {
+                    notifications.show(
+                        title: "No se pudo guardar la foto",
+                        message: error.localizedDescription,
+                        style: .info
+                    )
                 }
             }
         }
         .onChange(of: loginPhotoItem) { item in
             guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    try? NSV3MediaStore.save(data, for: "login")
+            Task { @MainActor in
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      UIImage(data: data) != nil else {
+                    notifications.show(
+                        title: "No se pudo usar la foto",
+                        message: "Elige una imagen o un GIF válido.",
+                        style: .info
+                    )
+                    return
+                }
+                do {
+                    try NSV3MediaStore.save(data, for: "login")
+                    NSV3Haptics.success()
+                    notifications.show(
+                        title: "Foto del login actualizada",
+                        message: "La nueva imagen ya se ve al abrir la aplicación.",
+                        style: .success
+                    )
+                } catch {
+                    notifications.show(
+                        title: "No se pudo guardar la foto",
+                        message: error.localizedDescription,
+                        style: .info
+                    )
                 }
             }
         }
@@ -2068,10 +2153,18 @@ struct NSV3SettingsView: View {
             }
             Spacer(minLength: 4)
             if NSV3MediaStore.data(for: "login") != nil {
-                Button("Quitar") { NSV3MediaStore.reset("login") }
+                Button("Quitar") {
+                    NSV3MediaStore.reset("login")
+                    NSV3Haptics.light()
+                    notifications.show(
+                        title: "Foto del login restaurada",
+                        message: "Se volverá a mostrar la imagen original.",
+                        style: .info
+                    )
+                }
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.55))
-                    .buttonStyle(.plain)
+                    .buttonStyle(NSV3PressStyle())
             }
             PhotosPicker(selection: $loginPhotoItem, matching: .images) {
                 Text("Elegir")
@@ -2251,7 +2344,7 @@ struct NSV3SettingsView: View {
                         .frame(width: 29, height: 29)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NSV3PressStyle())
                 .accessibilityLabel(revealKey ? "Ocultar key" : "Mostrar key")
                 Button {
                     guard !auth.rememberedKey.isEmpty else { return }
@@ -2267,7 +2360,7 @@ struct NSV3SettingsView: View {
                         .frame(width: 29, height: 29)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NSV3PressStyle())
                 .disabled(auth.rememberedKey.isEmpty)
                 .accessibilityLabel("Copiar key")
             }
@@ -2288,6 +2381,17 @@ struct NSV3SettingsView: View {
             Text(expiryLine)
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.56))
+            HStack(spacing: 7) {
+                Image(systemName: auth.usesOfficialSDK ? "checkmark.shield.fill" : "shield.lefthalf.filled")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(auth.usesOfficialSDK ? NSV3Theme.activeGreen : accent)
+                Text(auth.usesOfficialSDK
+                     ? "SDK ZyronAuth iOS activo · HWID persistente"
+                     : "SDK ZyronAuth iOS en modo compatible · HWID anterior")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.64))
+                Spacer(minLength: 4)
+            }
             if discordAuth.profile != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill")
@@ -2325,7 +2429,7 @@ struct NSV3SettingsView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.90))
                         Spacer(minLength: 4)
-                        if discordAuth.isBusy { ProgressView().tint(.white).scaleEffect(0.7) }
+                        if discordAuth.isBusy { NSV3GlassSpinner(size: 14, lineWidth: 1.8) }
                         else { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.46)) }
                     }
                     .padding(.horizontal, 10)
@@ -2434,7 +2538,7 @@ struct NSV3SettingsView: View {
                     .foregroundStyle(.white.opacity(0.72))
                     .frame(width: 30, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NSV3PressStyle())
             .accessibilityLabel(revealKey ? "Ocultar key" : "Mostrar key")
             Button {
                 guard !auth.rememberedKey.isEmpty else { return }
@@ -2449,7 +2553,7 @@ struct NSV3SettingsView: View {
                     .foregroundStyle(.white.opacity(0.72))
                     .frame(width: 32, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NSV3PressStyle())
             .disabled(auth.rememberedKey.isEmpty)
             .accessibilityLabel("Copiar key")
         }
@@ -2645,8 +2749,7 @@ struct NSV3SettingsView: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 8)
                 if downloading {
-                    ProgressView()
-                        .tint(.white)
+                    NSV3GlassSpinner(size: 18, lineWidth: 2.0)
                         .padding(8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 } else if selected {
@@ -2734,7 +2837,7 @@ struct NSV3SettingsView: View {
                             .padding(2)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NSV3PressStyle())
                     .accessibilityLabel(NSV3Theme.accentNames[index])
                 }
                 Button {
@@ -2760,7 +2863,7 @@ struct NSV3SettingsView: View {
                         .padding(2)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NSV3PressStyle())
                 .accessibilityLabel("Color personalizado")
             }
         }
@@ -2856,12 +2959,17 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
     @Published private(set) var tracks: [NSV3MusicTrack] = []
     @Published private(set) var currentTrackID = ""
     @Published private(set) var isLoadingTrack = false
+    @Published private(set) var loadingTrackID = ""
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
 
     var currentTrack: NSV3MusicTrack? {
         tracks.first(where: { $0.id == currentTrackID })
+    }
+
+    var currentIndex: Int? {
+        tracks.firstIndex(where: { $0.id == currentTrackID })
     }
 
     override init() {
@@ -2906,15 +3014,25 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
         }
     }
 
-    func selectTrack(id: String, session: NSV3Session?) async {
+    func selectTrack(id: String, session: NSV3Session?, autoPlay: Bool = true) async {
         guard let track = tracks.first(where: { $0.id == id }) else { return }
-        let shouldContinuePlaying = isPlaying
-        await load(track: track, session: session, autoPlay: shouldContinuePlaying)
+        await load(track: track, session: session, autoPlay: autoPlay)
+    }
+
+    func skip(by offset: Int, session: NSV3Session?) async {
+        guard tracks.count > 1, !isLoadingTrack else { return }
+        let base = currentIndex ?? 0
+        let next = (base + offset + tracks.count) % tracks.count
+        await load(track: tracks[next], session: session, autoPlay: true)
     }
 
     private func load(track: NSV3MusicTrack, session: NSV3Session?, autoPlay: Bool) async {
         isLoadingTrack = true
-        defer { isLoadingTrack = false }
+        loadingTrackID = track.id
+        defer {
+            isLoadingTrack = false
+            loadingTrackID = ""
+        }
         do {
             var data = NSV3MusicCache.cachedData(for: track)
             if data == nil {
@@ -3037,8 +3155,10 @@ final class NSV3MusicPlayer: NSObject, ObservableObject {
 struct NSV3MusicView: View {
     @EnvironmentObject private var music: NSV3MusicPlayer
     @EnvironmentObject private var auth: NSV3AuthSession
+    @EnvironmentObject private var notifications: NSV3NotificationPresenter
     @AppStorage("nsv3.music.autoplay") private var autoplay = true
     @State private var coverPhotoItem: PhotosPickerItem?
+    @State private var showTrackList = false
     let accent: Color
 
     var body: some View {
@@ -3050,7 +3170,7 @@ struct NSV3MusicView: View {
                     subtitle: "Catálogo de Zyron"
                 )
                 playerCard
-                if music.tracks.count > 1 { trackPicker }
+                if !music.tracks.isEmpty { trackList }
                 HStack(spacing: 10) {
                     Image(systemName: "play.circle.fill")
                         .font(.system(size: 20, weight: .semibold))
@@ -3104,9 +3224,30 @@ struct NSV3MusicView: View {
         .scrollIndicators(.hidden)
         .onChange(of: coverPhotoItem) { item in
             guard let item else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    try? NSV3MediaStore.save(data, for: "musicCover")
+            Task { @MainActor in
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      UIImage(data: data) != nil else {
+                    notifications.show(
+                        title: "No se pudo usar la imagen",
+                        message: "Elige una foto o un GIF válido.",
+                        style: .info
+                    )
+                    return
+                }
+                do {
+                    try NSV3MediaStore.save(data, for: "musicCover")
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    notifications.show(
+                        title: "Portada actualizada",
+                        message: "La nueva portada ya está aplicada en Música.",
+                        style: .success
+                    )
+                } catch {
+                    notifications.show(
+                        title: "No se pudo guardar la portada",
+                        message: error.localizedDescription,
+                        style: .info
+                    )
                 }
             }
         }
@@ -3183,49 +3324,7 @@ struct NSV3MusicView: View {
             }
             .font(.system(size: 10, weight: .medium, design: .monospaced))
             .foregroundStyle(.white.opacity(0.56))
-            HStack(spacing: 10) {
-                Button {
-                    music.restart()
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .frame(width: 47, height: 47)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(NSV3PressStyle())
-                .nsv3Glass(radius: 23)
-                .disabled(!music.isAvailable)
-                Button {
-                    music.togglePlayback()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 15, weight: .bold))
-                        Text(music.isPlaying ? "Pausar" : "Reproducir")
-                            .font(.system(size: 15, weight: .bold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 47)
-                    .background(
-                        RoundedRectangle(cornerRadius: 23, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [accent, accent.opacity(0.64)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 23, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(NSV3PressStyle())
-                .disabled(!music.isAvailable)
-            }
+            transportControls
             if let error = music.errorMessage {
                 Text(error)
                     .font(.system(size: 10))
@@ -3236,37 +3335,202 @@ struct NSV3MusicView: View {
         .nsv3Glass(radius: 28)
     }
 
-    private var trackPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(music.tracks) { track in
-                    Button {
-                        Task { await music.selectTrack(id: track.id, session: auth.session) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title)
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                            Text(track.subtitle)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.white.opacity(0.52))
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(
-                            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                .fill(track.id == music.currentTrackID ? accent.opacity(0.55) : Color.white.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                .strokeBorder(Color.white.opacity(track.id == music.currentTrackID ? 0.38 : 0.12), lineWidth: 0.8)
-                        )
+    private var transportControls: some View {
+        HStack(spacing: 10) {
+            Button {
+                NSV3Haptics.light()
+                Task { await music.skip(by: -1, session: auth.session) }
+            } label: {
+                Image(systemName: "backward.end.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+                    .frame(width: 47, height: 47)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(NSV3PressStyle())
+            .nsv3Glass(radius: 23)
+            .disabled(music.tracks.count < 2 || music.isLoadingTrack)
+            .opacity(music.tracks.count < 2 ? 0.42 : 1)
+            .accessibilityLabel("Pista anterior")
+
+            Button {
+                NSV3Haptics.light()
+                music.togglePlayback()
+            } label: {
+                HStack(spacing: 8) {
+                    if music.isLoadingTrack {
+                        NSV3GlassSpinner(size: 16, lineWidth: 2.0, tint: .white)
+                    } else {
+                        Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 15, weight: .bold))
                     }
-                    .buttonStyle(NSV3PressStyle())
+                    Text(music.isLoadingTrack ? "Cargando..." : (music.isPlaying ? "Pausar" : "Reproducir"))
+                        .font(.system(size: 15, weight: .bold))
                 }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 47)
+                .background(
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [accent, accent.opacity(0.64)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.28), lineWidth: 1)
+                )
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(!music.isAvailable || music.isLoadingTrack)
+            .accessibilityLabel(music.isPlaying ? "Pausar música" : "Reproducir música")
+
+            Button {
+                NSV3Haptics.light()
+                Task { await music.skip(by: 1, session: auth.session) }
+            } label: {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.90))
+                    .frame(width: 47, height: 47)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(NSV3PressStyle())
+            .nsv3Glass(radius: 23)
+            .disabled(music.tracks.count < 2 || music.isLoadingTrack)
+            .opacity(music.tracks.count < 2 ? 0.42 : 1)
+            .accessibilityLabel("Pista siguiente")
+        }
+    }
+
+    private var trackList: some View {
+        let position = (music.currentIndex ?? 0) + 1
+        return VStack(spacing: 0) {
+            Button {
+                NSV3Haptics.light()
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                    showTrackList.toggle()
+                }
+            } label: {
+                HStack(spacing: 11) {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 32, height: 32)
+                        .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Lista de pistas")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text(showTrackList ? "Toca una pista para reproducirla" : "Toca para ver todas las disponibles")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.52))
+                    }
+                    Spacer(minLength: 4)
+                    Text("\(position)/\(music.tracks.count)")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(.white.opacity(0.08), in: Capsule())
+                    Image(systemName: showTrackList ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.52))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            }
+            .buttonStyle(NSV3PressStyle())
+            .accessibilityLabel("Lista de pistas, \(music.tracks.count) disponibles")
+            .accessibilityHint(showTrackList ? "Toca para cerrar la lista" : "Toca para desplegar todas las pistas")
+
+            if showTrackList {
+                VStack(spacing: 7) {
+                    ForEach(music.tracks) { track in
+                        trackRow(track)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .nsv3Glass(radius: 22)
+    }
+
+    private func trackRow(_ track: NSV3MusicTrack) -> some View {
+        let isCurrent = track.id == music.currentTrackID
+        let isThisLoading = music.isLoadingTrack && music.loadingTrackID == track.id
+        return Button {
+            NSV3Haptics.light()
+            withAnimation(.easeInOut(duration: 0.2)) { showTrackList = false }
+            if isCurrent {
+                music.togglePlayback()
+            } else {
+                Task { await music.selectTrack(id: track.id, session: auth.session, autoPlay: true) }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(isCurrent ? accent.opacity(0.88) : Color.white.opacity(0.07))
+                    if isThisLoading {
+                        NSV3GlassSpinner(size: 16, lineWidth: 2.0, tint: .white)
+                    } else {
+                        Image(systemName: isCurrent && music.isPlaying ? "speaker.wave.2.fill" : "play.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 30, height: 30)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(track.subtitle.isEmpty ? "Pista de Zyron" : track.subtitle) · \(fileSize(track.bytes))")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.52))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if isThisLoading {
+                    Text("Cargando")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                } else if isCurrent {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(isCurrent ? accent.opacity(0.16) : Color.white.opacity(0.035))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(Color.white.opacity(isCurrent ? 0.24 : 0.08), lineWidth: 0.7)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(music.isLoadingTrack)
+        .accessibilityLabel("\(track.title), \(track.subtitle)")
+    }
+
+    private func fileSize(_ bytes: Int) -> String {
+        if bytes >= 1_000_000 { return String(format: "%.1f MB", Double(bytes) / 1_000_000) }
+        if bytes >= 1_000 { return String(format: "%.0f KB", Double(bytes) / 1_000) }
+        return bytes > 0 ? "\(bytes) B" : "Tamaño desconocido"
     }
 
     private var noteCard: some View {
@@ -3298,14 +3562,15 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.27"
-    static let build = 27
+    static let version = "3.28"
+    static let build = 28
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Discord OAuth corregido con el redirect móvil oficial.",
-        "Imágenes de login y perfiles restauradas a su tamaño normal.",
-        "Recorte de avatar aplicado sobre la foto (sin zoom residual).",
-        "Música cloud con pista navideña y catálogo de Zyron."
+        "SDK oficial de ZyronAuth para iOS: licencia, HWID persistente, telemetría y descargas en streaming.",
+        "Música rediseñada: pista anterior y siguiente, play/pausa y lista desplegable con todo el catálogo.",
+        "Discord con Authorization Code + PKCE.",
+        "Fotos de perfil sin zoom automático; login y portada restaurados.",
+        "Botones con rebote, indicadores de carga Liquid Glass y confirmación visual al guardar fotos."
     ]
 }
 
@@ -3520,7 +3785,7 @@ struct NSV3NotificationBanner: View {
             .shadow(color: statusTint.opacity(0.28), radius: 18, x: 0, y: 0)
             .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NSV3PressStyle())
         .accessibilityLabel("\(item.title). \(item.message)")
     }
 }
@@ -3963,7 +4228,7 @@ struct NSV3GameSelectionView: View {
                                 .background(.white.opacity(0.10), in: Circle())
                                 .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 0.7))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(NSV3PressStyle())
                         .accessibilityLabel("Cerrar")
                     }
                     .padding(.top, 8)
@@ -4275,7 +4540,7 @@ struct NSV3BackgroundPickerSheet: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 8)
                 if downloading {
-                    ProgressView().tint(.white)
+                    NSV3GlassSpinner(size: 18, lineWidth: 2.0)
                         .padding(8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 } else if selected {
@@ -4357,6 +4622,7 @@ struct NSV3CropAdjustView: View {
                         if let onApply, let image, let cropped = renderedCrop(image) {
                             onApply(cropped)
                         }
+                        NSV3Haptics.success()
                         dismiss()
                     }
                         .font(.system(size: 14, weight: .bold))
