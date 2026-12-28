@@ -530,7 +530,7 @@ enum NSV3Online {
             let result = await NSV3ZyronSDK.client.initSession(includeGps: false)
             return result.success
         }
-        await NSV3Client.onlineCheck(session: session)
+        return await NSV3Client.onlineCheck(session: session)
     }
 }
 
