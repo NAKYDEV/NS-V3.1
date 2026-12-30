@@ -514,7 +514,9 @@ enum NSV3Patches {
         NSV3PatchInfo(title: "Bala Magica sin antena", game: 1, uuid: "7B984C6C-31CC-4A9B-8BF6-673CA9F5E182", fileId: "fil_16e1f77c", sha256: "c871883f81b8fd4f8623edb3ad85ab0b277121e6bf407aa51766a93a1f928854"),
         NSV3PatchInfo(title: "Drag con antena", game: 1, uuid: "CD22ED06-CB85-413D-95E7-151E104F5A9A", fileId: "fil_133e1659", sha256: "ccf69f8c0e8883e77c951468bb30d65471f6d4a37306741d83a2fee6d0183661"),
         NSV3PatchInfo(title: "Cabeza con antena", game: 1, uuid: "BF2A3A72-9C56-4408-8E2C-A1609D733547", fileId: "fil_5753460f", sha256: "859c8d02208f02f1f46df4e56409649e5918e6c1943874514b3d99e434aa0c7f"),
-        NSV3PatchInfo(title: "Pecho con antena", game: 1, uuid: "5207431F-27DE-4872-8010-FB4C1A7C85EF", fileId: "fil_9782f150", sha256: "b900651e5b3245de2d8e2596d02854396e84c6afa696305a224d9ea4984d77c1")
+        NSV3PatchInfo(title: "Pecho con antena", game: 1, uuid: "5207431F-27DE-4872-8010-FB4C1A7C85EF", fileId: "fil_9782f150", sha256: "b900651e5b3245de2d8e2596d02854396e84c6afa696305a224d9ea4984d77c1"),
+        NSV3PatchInfo(title: "Holo armas", game: 0, uuid: "9C7A9E85-47A2-4DFE-908C-DBE8C1EC7DBA", fileId: "fil_320e2593", sha256: "fdea172abb8d44752ad91dbd50c2636c84b2b338cf6e4f3f2e873bf23ac3e908"),
+        NSV3PatchInfo(title: "Holo personaje verde", game: 0, uuid: "3BA84120-1131-4404-B75F-6D7E4777AE26", fileId: "fil_d827b641", sha256: "88ccb340578ea804f100d32400cbe9595f660b6336be0514c031c472f4a4415b")
     ]
 
     static func sha256Hex(_ data: Data) -> String {
@@ -616,8 +618,10 @@ struct NSV3SecurityConsentView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var declined = false
     @State private var requestingLocation = false
+    @State private var logoPulse = false
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
+    @AppStorage("nsv3.animations") private var animations = true
 
     private var accent: Color {
         NSV3Theme.accent(accentIndex, customHex: customAccentHex)
@@ -636,15 +640,43 @@ struct NSV3SecurityConsentView: View {
             )
             .ignoresSafeArea()
             Circle()
-                .fill(accent.opacity(0.34))
+                .fill(accent.opacity(logoPulse ? 0.42 : 0.22))
                 .frame(width: 320, height: 320)
                 .blur(radius: 85)
                 .offset(x: 150, y: -310)
+                .scaleEffect(logoPulse ? 1.10 : 0.90)
+                .animation(
+                    animations ? .easeInOut(duration: 2.8).repeatForever(autoreverses: true) : nil,
+                    value: logoPulse
+                )
                 .allowsHitTesting(false)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 10) {
-                        NSV3IconBadge(text: "NS", accent: accent)
+                        Image("NSV3Logo")
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(width: 50, height: 35)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 6)
+                            .nsv3Glass(radius: 16)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.55), accent.opacity(0.35)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 0.7
+                                    )
+                            )
+                            .shadow(
+                                color: accent.opacity(logoPulse ? 0.65 : 0.20),
+                                radius: logoPulse ? 16 : 6
+                            )
+                            .scaleEffect(logoPulse ? 1.035 : 0.985)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("NS V3")
                                 .font(.system(size: 17, weight: .bold, design: .rounded))
@@ -682,6 +714,12 @@ struct NSV3SecurityConsentView: View {
             .scrollIndicators(.hidden)
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            guard animations else { return }
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) {
+                logoPulse = true
+            }
+        }
     }
 
     private var consentContent: some View {
@@ -1323,6 +1361,12 @@ struct NSV3LoginView: View {
                 .fill(accent.opacity(0.32))
                 .frame(width: 180, height: 180)
                 .blur(radius: 34)
+                .scaleEffect(heroFloat ? 1.10 : 0.88)
+                .opacity(heroFloat ? 0.95 : 0.55)
+                .animation(
+                    animations ? .easeInOut(duration: 2.6).repeatForever(autoreverses: true) : nil,
+                    value: heroFloat
+                )
             Group {
                 if NSV3MediaStore.data(for: "login") != nil {
                     NSV3StoredMediaView(key: "login", fallbackName: "NSV3Hero", fit: true)
@@ -1335,11 +1379,41 @@ struct NSV3LoginView: View {
             }
                 .frame(width: 164, height: 164)
                 .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
+                .overlay {
+                    if NSV3MediaStore.data(for: "login") == nil {
+                        GeometryReader { geo in
+                            LinearGradient(
+                                colors: [Color.clear, Color.white.opacity(0.24), Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(width: 36, height: geo.size.height * 1.5)
+                            .rotationEffect(.degrees(18))
+                            .offset(
+                                x: heroFloat ? geo.size.width + 50 : -70,
+                                y: -geo.size.height * 0.25
+                            )
+                            .blendMode(.plusLighter)
+                            .animation(
+                                animations ? .easeInOut(duration: 2.8).repeatForever(autoreverses: false) : nil,
+                                value: heroFloat
+                            )
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
+                        .allowsHitTesting(false)
+                    }
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 38, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.44), lineWidth: 1)
                 )
-                .shadow(color: accent.opacity(0.40), radius: 24, x: 0, y: 13)
+                .shadow(
+                    color: accent.opacity(heroFloat ? 0.60 : 0.24),
+                    radius: heroFloat ? 32 : 16,
+                    x: 0,
+                    y: heroFloat ? 15 : 7
+                )
+                .scaleEffect(heroFloat ? 1.03 : 0.98)
                 .offset(y: heroFloat ? -4 : 4)
                 .animation(
                     animations ? .easeInOut(duration: 2.9).repeatForever(autoreverses: true) : nil,

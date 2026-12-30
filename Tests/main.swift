@@ -84,6 +84,25 @@ expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patc
 expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 8, patch: 0), "18.8 not kernel")
 expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 19, minor: 0, patch: 0), "19.0 not kernel")
 
+// iOS 18.7.2–18.7.10: the kernel chain is patched, but hotd0g still grants
+// app containers. It must not widen the kernel range or accept 18.7.11+.
+expect(ExploitSupportPolicy.verifiedIOS18Hotd0gRange == "18.7.2–18.7.10",
+       "policy drift: hotd0g label is 18.7.2–18.7.10")
+expect(ExploitSupportPolicy.supportsHotd0g(major: 18, minor: 7, patch: 2),
+       "18.7.2 hotd0g")
+expect(ExploitSupportPolicy.supportsHotd0g(major: 18, minor: 7, patch: 10),
+       "18.7.10 hotd0g")
+expectFalse(ExploitSupportPolicy.supportsHotd0g(major: 18, minor: 7, patch: 1),
+            "18.7.1 stays on kernel, not hotd0g")
+expectFalse(ExploitSupportPolicy.supportsHotd0g(major: 18, minor: 7, patch: 11),
+            "18.7.11 is beyond the hotd0g matrix")
+expectFalse(ExploitSupportPolicy.supportsHotd0g(major: 17, minor: 7, patch: 9),
+            "hotd0g matrix is iOS 18.7.2–18.7.10 only")
+expect(ExploitSupportPolicy.isSupported(major: 18, minor: 7, patch: 10, build: "any"),
+       "18.7.10 supported via hotd0g")
+expectFalse(ExploitSupportPolicy.isSupported(major: 18, minor: 7, patch: 11, build: "any"),
+            "18.7.11 not supported")
+
 // F-06 drift guard: the user-facing range string and the enforced boundary
 // must describe the same thing. Changing one without the other is exactly the
 // mistake this constant was extracted to prevent.
@@ -131,7 +150,11 @@ expectFalse(ExploitSupportPolicy.supportsBadQuery(major: 26, minor: 6, patch: 2)
 expectFalse(ExploitSupportPolicy.supportsBadQuery(major: 26, minor: 7, patch: 0), "26.7 not bad_query")
 
 // worse_query range
-expectFalse(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 6, patch: 9), "26.6.9 not worse_query")
+expect(ExploitSupportPolicy.verifiedIOS26WorseQueryRange == "26.6.2–26.7.2",
+       "policy drift: iOS 26 worse_query range starts at 26.6.2")
+expectFalse(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 6, patch: 1), "26.6.1 not worse_query")
+expect(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 6, patch: 2), "26.6.2 worse_query")
+expect(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 6, patch: 9), "26.6.x from .2 is worse_query")
 expect(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 7, patch: 0), "26.7.0 worse_query")
 expect(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 7, patch: 2), "26.7.2 worse_query")
 expect(ExploitSupportPolicy.supportsWorseQuery(major: 27, minor: 2, patch: 1), "27.2.1 worse_query")
@@ -151,6 +174,7 @@ expectFalse(ExploitSupportPolicy.supportsWorseQuery(major: 28, minor: 0, patch: 
 // is one of the three enumerated probes, so an unlisted version must be false
 // rather than falling through to a catch-all.
 expect(ExploitSupportPolicy.isSupported(major: 26, minor: 7, patch: 2, build: "any"), "26.7.2 supported")
+expect(ExploitSupportPolicy.isSupported(major: 26, minor: 6, patch: 2, build: "any"), "26.6.2 supported via worse_query")
 expect(ExploitSupportPolicy.isSupported(major: 27, minor: 2, patch: 0, build: "any"), "27.2 supported")
 expect(ExploitSupportPolicy.isSupported(major: 27, minor: 3, patch: 0, build: "24C5037i"), "27.3 beta 1 supported")
 expectFalse(ExploitSupportPolicy.isSupported(major: 27, minor: 3, patch: 0, build: "24C5049d"), "27.3 beta 2 unsupported after Apple patch")
@@ -858,6 +882,8 @@ do {
            "policy: 26.6.1 still bad_query")
     expectFalse(ExploitSupportPolicy.supportsBadQuery(major: 26, minor: 6, patch: 2),
                 "policy: 26.6.2 past bad_query")
+    expect(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 6, patch: 2),
+           "policy: 26.6.2 takes over via worse_query")
 }
 
 // 4) Version parsing edge used by PackageSystemVersion (sentinel path).

@@ -12,8 +12,13 @@ enum ExploitSupportPolicy {
     /// oversight in the version table. Kept as a constant so the explanation
     /// shown to users cannot drift from the boundary enforced above.
     static let ios18KernelPatchedAt = "18.7.2"
+    /// iOS 18 builds where the kernel chain is patched but hotd0g can still
+    /// grant app containers. This is a separate route, not a kernel exploit.
+    static let verifiedIOS18Hotd0gRange = "18.7.2–18.7.10"
     static let verifiedIOS26BadQueryRange = "26.0–26.6.1"
-    static let verifiedIOS26WorseQueryRange = "26.7–26.7.2"
+    /// Apple fixed bad_query in iOS 26.6.2, but the worse_query route
+    /// already works from that same release through 26.7.2.
+    static let verifiedIOS26WorseQueryRange = "26.6.2–26.7.2"
 
     /// Every 27.0–27.2 build is accepted unconditionally, so the range must
     /// stop at the minor version — writing "27.2.1" here would claim a patch
@@ -56,6 +61,14 @@ enum ExploitSupportPolicy {
         return minor < 6 || (minor == 6 && patch <= 1)
     }
 
+    /// hotd0g reaches app containers on the iOS 18 releases after the kernel
+    /// chain was patched. It does not restore kernel access or reach the
+    /// SystemGroup paths used by MobileGestalt/supervision.
+    static func supportsHotd0g(major: Int, minor: Int, patch: Int) -> Bool {
+        guard major == 18, minor == 7, patch >= 2, patch <= 10 else { return false }
+        return true
+    }
+
     /// Builds where worse_query was verified working on 27.3.
     ///
     /// The upstream 3105 line gated every 27.x build through a table like this.
@@ -69,7 +82,7 @@ enum ExploitSupportPolicy {
         "24C5037i"   // iOS 27.3 beta 1 — operator-verified on hardware
     ]
 
-    /// worse_query targets iOS 26.0–26.7.2 and 27.0–27.2 unconditionally.
+    /// worse_query targets iOS 26.6.2–26.7.2 and 27.0–27.2 unconditionally.
     /// 27.3 is gated by `verifiedIOS27Builds` because the technique was
     /// patched mid-cycle.
     ///
@@ -79,6 +92,7 @@ enum ExploitSupportPolicy {
     static func supportsWorseQuery(major: Int, minor: Int, patch: Int, build: String = "") -> Bool {
         guard minor >= 0, patch >= 0 else { return false }
         if major == 26 {
+            if minor == 6 { return patch >= 2 }
             return minor == 7 && patch <= 2
         }
         if major == 27 {
@@ -132,6 +146,7 @@ enum ExploitSupportPolicy {
         }
         if supportsBadQuery(major: major, minor: minor, patch: patch) { return true }
         if supportsWorseQuery(major: major, minor: minor, patch: patch, build: build) { return true }
+        if supportsHotd0g(major: major, minor: minor, patch: patch) { return true }
         return false
     }
 }

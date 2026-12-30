@@ -15,6 +15,7 @@
 - **WQ Files**，作者 kolbicz，GPL-3.0-or-later。LaunchServices 数据库直读、CSStore2 记录布局（含 iOS 26.5）与扫描诊断日志的参考实现。
 - **AltGallery**，作者 bebound。软件源默认清单（AltStore 格式，61 个应用的聚合目录）。
 - **WQ Files**，作者 Christoph Kolbicz，GPL-3.0-or-later。Caches 交换安全、授权缓存、容器标识回退等产品化实现参考；`ThreeOneOSSix/helpers/LaunchServicesStore.swift` 是 `WQLaunchServices.m` 中 LaunchServices `bdsl` CSStore 解析器的 Swift 移植（容器路径 ↔ bundle id、显示名、布局选择与边界检查）。
+- **hotd0g**，作者 Simon Münch (lostfnm)，GPL-3.0。通过 siriactionsd 与 PhotosFileProvider/LocalStorage 访问 app 容器；用于 iOS 18.7.2–18.7.10 的 `hotd0g` 后端。**WQ Files**（kolbicz，GPL-3.0-or-later）的 `WQHotdog.h`/`WQHotdog.m` 桥接实现了 bookmark 重建、FileProvider carrier 自动查找和占位 carrier 回退；NS V3 在此之上接入 `SandboxAccess`。
 - **FilzaSlop**，作者 0xjohnnydev 及贡献者。MHA-C2 应用发现与沙盒逃逸基础。
 - **Pocket Poster / Nugget**，作者 LeminLimez 及贡献者，GPL-3.0。`.tendies` 壁纸格式与相关实现基础。
 - **Dopamine**，作者 opa334 及贡献者。iOS 17/18 内核利用基础。

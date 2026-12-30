@@ -27,7 +27,7 @@
 "onboarding.versions_title" = "지원하는 iOS 버전";
 "onboarding.versions_subtitle" = "NS V3은 아래 범위에서 검증되었습니다. 지원되지 않는 빌드는 차단됩니다.";
 "onboarding.versions_footer" = "이 기기: iOS %@ (%@)";
-"onboarding.install_message" = "iOS 26.7+ 및 27.x에서 NS V3은 worse_query를 사용합니다. App Group 권한이 필요합니다. AltStore, SideStore 또는 Sideloadly로 서명하거나(무료 Apple ID로 가능), App Groups가 포함된 명시적 App ID를 사용하세요.";
+"onboarding.install_message" = "iOS 26.6.2+ 및 27.x에서 NS V3은 worse_query를 사용합니다. App Group 권한이 필요합니다. AltStore, SideStore 또는 Sideloadly로 서명하거나(무료 Apple ID로 가능), App Groups가 포함된 명시적 App ID를 사용하세요.";
 "onboarding.install_footer" = "계속하기 전에 탈옥되지 않은 기기에서 지원되는 인증서를 사용하세요.";
 "dashboard.exploit_access" = "익스플로잇 접근";
 "dashboard.ready_to_edit" = "편집 준비 완료";
@@ -210,7 +210,7 @@
 "patch.error.active_delete" = "이 패치가 아직 활성 상태입니다. 패키지를 삭제하기 전에 원본 파일을 복원하세요.";
 "patch.error.symlink" = "패치 대상은 심볼릭 링크를 통과할 수 없습니다.";
 "patch.error.apply" = "패치를 적용할 수 없습니다. 이전 쓰기는 모두 롤백되었습니다.";
-"patch.error.restore" = "원본을 안전하게 복원할 수 없습니다. 검증되지 않은 대상은 덮어쓰지 않았습니다.";
+"patch.error.restore" = "원본 파일을 안전하게 복원하지 못했습니다. 검증되지 않은 대상 파일은 덮어쓰지 않았습니다. 대상 앱이나 게임을 완전히 종료한 뒤 다시 시도하세요.";
 "patch.error.reset" = "파일을 적용된 패키지 상태로 재설정할 수 없습니다. 부분 쓰기는 롤백되었습니다.";
 "patch.error.invalid_import_link" = "이 패치 가져오기 링크가 유효하지 않습니다. .3106 패키지에 대한 보안 HTTPS 링크를 사용하세요.";
 "patch.error.remote_import" = "패치를 안전하게 다운로드할 수 없습니다. 링크를 확인하고 다시 시도하세요.";
@@ -253,7 +253,7 @@
 "kernel.footer_warning" = "메모리 내에서만 실행됩니다(지속되지 않음). 실패하면 앱을 다시 실행한 후 재시도하세요.";
 "kernel.auto_run" = "실행 시 자동 실행";
 "kernel.failed_requires_relaunch" = "재시도하기 전에 앱을 다시 실행하세요.";
-"settings.supported_versions_footer" = "iOS 26.0–26.6.1은 bad_query를 사용하고, 26.7–26.7.2와 27.0–27.2는 worse_query를 사용합니다. iOS 27.3은 베타 1(build 24C5037i, 빌드 번호로 확인)에서만 지원되며 Apple이 베타 2에서 패치했습니다. worse_query에는 App Group이 필요합니다.";
+"settings.supported_versions_footer" = "iOS 26.0–26.6.1은 bad_query를 사용하고, 26.6.2–26.7.2와 27.0–27.2는 worse_query를 사용합니다. iOS 27.3은 베타 1(build 24C5037i, 빌드 번호로 확인)에서만 지원되며 Apple이 베타 2에서 패치했습니다. worse_query에는 App Group이 필요합니다.";
 "settings.sandbox_token" = "샌드박스 토큰";
 "settings.generate_token" = "토큰 생성";
 "settings.token_footer" = "익스플로잇 접근이 성공한 후 사용할 수 있습니다.";
@@ -1203,9 +1203,9 @@
 "cleaner.progress" = "정리 중 %lld/%lld · 확보됨 %@ · 현재: %@";
 "preview.too_large" = "파일이 200MB를 초과하여 긴 대기를 피하려고 미리 로드하지 않았습니다. 대신 직접 여세요.";
 "backend.notice.title" = "이 iOS 버전에서 기능 제한됨";
-"backend.notice.system_group" = "이 기능은 시스템 그룹 컨테이너(MobileGestalt 캐시 등)에 기록합니다. 구형 iOS 26.0–26.6.1 익스플로잇은 앱 및 데몬 컨테이너에만 도달하므로 여기서의 쓰기는 사용할 수 없습니다. 사용하려면 iOS 26.7+ 또는 27.x로 업데이트하세요.";
-"backend.notice.supervised" = "감독 모드는 시스템 그룹 컨테이너 안에 구성 프로파일을 기록합니다. 구형 iOS 26.0–26.6.1 익스플로잇은 해당 경로에 도달할 수 없습니다. iOS 26.7+ 또는 27.x로 업데이트하세요.";
-"backend.notice.region" = "지역 및 Siri AI는 MobileGestalt 시스템 캐시를 수정합니다. 구형 iOS 26.0–26.6.1 익스플로잇은 해당 경로에 도달할 수 없습니다. iOS 26.7+ 또는 27.x로 업데이트하세요.";
+"backend.notice.system_group" = "이 기능은 시스템 그룹 컨테이너(MobileGestalt 캐시 등)에 기록합니다. 구형 iOS 26.0–26.6.1 익스플로잇은 앱 및 데몬 컨테이너에만 도달하므로 여기서의 쓰기는 사용할 수 없습니다. 사용하려면 iOS 26.6.2+ 또는 27.x로 업데이트하세요.";
+"backend.notice.supervised" = "감독 모드는 시스템 그룹 컨테이너 안에 구성 프로파일을 기록합니다. 구형 iOS 26.0–26.6.1 익스플로잇은 해당 경로에 도달할 수 없습니다. iOS 26.6.2+ 또는 27.x로 업데이트하세요.";
+"backend.notice.region" = "지역 및 Siri AI는 MobileGestalt 시스템 캐시를 수정합니다. 구형 iOS 26.0–26.6.1 익스플로잇은 해당 경로에 도달할 수 없습니다. iOS 26.6.2+ 또는 27.x로 업데이트하세요.";
 "ack.gestaltx" = "MobileGestalt 프리셋 키 및 모델 매핑의 교차 검증 소스 (GPL-3.0).";
 "ack.yumedit" = "Siri AI 모델 매핑 및 지역 변경 가드레일 참조 (GPL-3.0).";
 "ack.erosion_cn" = "Erosion 간체 중국어 강화 포크: 반송 방지 규칙, 유형 충실성 및 출하 기준 조사 결과 (GPL-3.0).";
@@ -1577,3 +1577,6 @@
 "unlock.log_empty" = "아직 로그가 없습니다. 위 버튼을 누르면 체인의 각 단계가 여기에 표시됩니다.";
 "unlock.banner_title" = "잠금 해제 필요";
 "unlock.banner_detail" = "눌러서 커널 체인을 실행하고 컨테이너 접근 권한 얻기";
+"patch.error.container_changed" = "%@이(가) 이제 다른 컨테이너로 확인됩니다. 보통 앱을 다시 설치하거나 업데이트했기 때문입니다. 이전 백업은 새 컨테이너에 기록되지 않았습니다. 이 패치를 삭제하고 현재 앱에 다시 적용하세요.";
+"patch.error.backup_invalid" = "패치의 원본 백업이 없거나 더 이상 검증 다이제스트와 일치하지 않습니다. 패키지에서 패치를 재설정하거나 패치를 삭제한 후 다시 가져오세요.";
+"patch.error.recovery_failed" = "복원에 실패했으며 NS V3가 모든 파일을 작업 직전 상태로 되돌리지 못했습니다. 대상 앱이나 게임을 완전히 종료하고 로그를 확인한 뒤 다시 시도하세요.";

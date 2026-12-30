@@ -30,7 +30,7 @@
 "onboarding.versions_title" = "Phiên bản iOS được hỗ trợ";
 "onboarding.versions_subtitle" = "NS V3 đã được xác minh trên các khoảng bên dưới. Build ngoài phạm vi sẽ bị chặn.";
 "onboarding.versions_footer" = "Thiết bị này: iOS %@ (%@)";
-"onboarding.install_message" = "NS V3 dùng worse_query trên iOS 26.7+ và 27.x. Cần App Group entitlement: ký bằng AltStore, SideStore hoặc Sideloadly (Apple ID miễn phí là đủ), hoặc App ID rõ ràng có App Groups.";
+"onboarding.install_message" = "NS V3 dùng worse_query trên iOS 26.6.2+ và 27.x. Cần App Group entitlement: ký bằng AltStore, SideStore hoặc Sideloadly (Apple ID miễn phí là đủ), hoặc App ID rõ ràng có App Groups.";
 "onboarding.install_footer" = "Hãy dùng chứng chỉ được hỗ trợ trên thiết bị chưa jailbreak trước khi tiếp tục.";
 
 "dashboard.exploit_access" = "Quyền exploit";
@@ -216,7 +216,7 @@
 "patch.error.active_delete" = "Patch này vẫn đang hoạt động. Hãy khôi phục file gốc trước khi xóa gói.";
 "patch.error.symlink" = "Đường dẫn patch không được đi qua liên kết tượng trưng.";
 "patch.error.apply" = "Không thể áp dụng patch. Mọi file đã ghi trước đó đã được rollback.";
-"patch.error.restore" = "Không thể khôi phục file gốc an toàn. App không ghi đè đích chưa được xác minh.";
+"patch.error.restore" = "Không thể khôi phục an toàn các tệp gốc. Không có tệp mục tiêu chưa xác minh nào bị ghi đè. Hãy đóng hoàn toàn ứng dụng hoặc trò chơi đích rồi thử lại.";
 "patch.error.reset" = "Không thể đặt lại file theo trạng thái của gói. Mọi thay đổi dở dang đã được rollback.";
 "patch.error.invalid_import_link" = "Liên kết nhập patch không hợp lệ. Hãy dùng liên kết HTTPS an toàn tới gói .3106.";
 "patch.error.remote_import" = "Không thể tải patch một cách an toàn. Hãy kiểm tra liên kết và thử lại.";
@@ -263,7 +263,7 @@
 "kernel.footer_warning" = "Chỉ chạy trong RAM (không tồn tại sau reboot). Nếu thất bại, hãy mở lại app rồi thử lại.";
 "kernel.auto_run" = "Tự chạy khi mở app";
 "kernel.failed_requires_relaunch" = "Mở lại app trước khi thử lại.";
-"settings.supported_versions_footer" = "iOS 26.0–26.6.1 dùng bad_query; 26.7–26.7.2 và 27.0–27.2 dùng worse_query. iOS 27.3 chỉ hỗ trợ beta 1 (build 24C5037i, kiểm tra theo số build); Apple đã vá từ beta 2. worse_query cần App Group.";
+"settings.supported_versions_footer" = "iOS 26.0–26.6.1 dùng bad_query; 26.6.2–26.7.2 và 27.0–27.2 dùng worse_query. iOS 27.3 chỉ hỗ trợ beta 1 (build 24C5037i, kiểm tra theo số build); Apple đã vá từ beta 2. worse_query cần App Group.";
 "settings.sandbox_token" = "Token sandbox";
 "settings.generate_token" = "Tạo token";
 "settings.token_footer" = "Khả dụng sau khi exploit cấp quyền thành công.";
@@ -1222,9 +1222,9 @@
 "cleaner.progress" = "Đang dọn %lld/%lld · đã giải phóng %@ · đang: %@";
 "preview.too_large" = "Tệp vượt 200 MB nên không tải trước để tránh chờ lâu. Hãy mở trực tiếp.";
 "backend.notice.title" = "Tính năng bị hạn chế trên phiên bản iOS này";
-"backend.notice.system_group" = "Tính năng này ghi vào vùng chứa nhóm hệ thống (bộ nhớ đệm MobileGestalt, …). Lỗ hổng cũ iOS 26.0–26.6.1 chỉ với được vùng chứa ứng dụng và daemon, nên không thể ghi ở đây; nâng cấp lên iOS 26.7+ hoặc 27.x để dùng.";
-"backend.notice.supervised" = "Chế độ giám sát ghi cấu hình mô tả trong vùng chứa nhóm hệ thống. Lỗ hổng cũ iOS 26.0–26.6.1 không với được đường dẫn đó; nâng cấp lên iOS 26.7+ hoặc 27.x.";
-"backend.notice.region" = "Vùng & Siri AI sửa bộ nhớ đệm hệ thống MobileGestalt. Lỗ hổng cũ iOS 26.0–26.6.1 không với được đường dẫn đó; nâng cấp lên iOS 26.7+ hoặc 27.x.";
+"backend.notice.system_group" = "Tính năng này ghi vào vùng chứa nhóm hệ thống (bộ nhớ đệm MobileGestalt, …). Lỗ hổng cũ iOS 26.0–26.6.1 chỉ với được vùng chứa ứng dụng và daemon, nên không thể ghi ở đây; nâng cấp lên iOS 26.6.2+ hoặc 27.x để dùng.";
+"backend.notice.supervised" = "Chế độ giám sát ghi cấu hình mô tả trong vùng chứa nhóm hệ thống. Lỗ hổng cũ iOS 26.0–26.6.1 không với được đường dẫn đó; nâng cấp lên iOS 26.6.2+ hoặc 27.x.";
+"backend.notice.region" = "Vùng & Siri AI sửa bộ nhớ đệm hệ thống MobileGestalt. Lỗ hổng cũ iOS 26.0–26.6.1 không với được đường dẫn đó; nâng cấp lên iOS 26.6.2+ hoặc 27.x.";
 "ack.gestaltx" = "Nguồn đối chiếu khóa preset MobileGestalt và bảng ánh xạ máy (GPL-3.0).";
 "ack.yumedit" = "Tham chiếu ánh xạ máy Siri AI và rào cản đổi vùng (GPL-3.0).";
 "ack.erosion_cn" = "Bản加固 tiếng Trung của Erosion: quy tắc chống rebound, đúng kiểu dữ liệu và phát hiện baseline nhà máy (GPL-3.0).";
@@ -1612,3 +1612,6 @@
 "unlock.log_empty" = "Chưa có nhật ký. Nhấn nút phía trên, từng bước của chuỗi sẽ hiện ở đây.";
 "unlock.banner_title" = "Cần mở khóa";
 "unlock.banner_detail" = "Nhấn để chạy chuỗi khai thác nhân và có quyền truy cập vùng chứa";
+"patch.error.container_changed" = "%@ hiện trỏ tới một vùng chứa khác, thường do ứng dụng đã được cài lại hoặc cập nhật. Bản sao lưu cũ không được ghi vào vùng chứa đó. Hãy xóa bản vá này và áp dụng lại trên ứng dụng hiện tại.";
+"patch.error.backup_invalid" = "Bản sao lưu gốc của bản vá bị thiếu hoặc không còn khớp với mã xác minh. Hãy đặt lại bản vá từ gói, hoặc xóa bản vá và nhập lại.";
+"patch.error.recovery_failed" = "Khôi phục thất bại và NS V3 không thể đưa mọi tệp về trạng thái ngay trước thao tác. Hãy đóng hoàn toàn ứng dụng hoặc trò chơi đích và kiểm tra nhật ký trước khi thử lại.";

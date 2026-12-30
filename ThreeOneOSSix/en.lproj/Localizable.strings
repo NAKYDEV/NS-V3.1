@@ -30,7 +30,7 @@
 "onboarding.versions_title" = "Supported iOS versions";
 "onboarding.versions_subtitle" = "NS V3 is verified on the ranges below. Unsupported builds are blocked.";
 "onboarding.versions_footer" = "This device: iOS %@ (%@)";
-"onboarding.install_message" = "NS V3 uses worse_query on iOS 26.7+ and 27.x. That needs an App Group entitlement: sign with AltStore, SideStore or Sideloadly (a free Apple ID works), or an explicit App ID with App Groups.";
+"onboarding.install_message" = "NS V3 uses worse_query on iOS 26.6.2+ and 27.x. That needs an App Group entitlement: sign with AltStore, SideStore or Sideloadly (a free Apple ID works), or an explicit App ID with App Groups.";
 "onboarding.install_footer" = "Use a supported certificate on a non-jailbroken device before continuing.";
 
 "dashboard.exploit_access" = "Exploit access";
@@ -216,7 +216,7 @@
 "patch.error.active_delete" = "This patch is still active. Restore its original files before deleting the package.";
 "patch.error.symlink" = "Patch targets cannot pass through symbolic links.";
 "patch.error.apply" = "The patch could not be applied. Any earlier writes were rolled back.";
-"patch.error.restore" = "The originals could not be restored safely. No unverified target was overwritten.";
+"patch.error.restore" = "The originals could not be restored safely. No unverified target was overwritten. Fully close the target app or game and try again.";
 "patch.error.reset" = "The files could not be reset to the applied package state. Any partial writes were rolled back.";
 "patch.error.invalid_import_link" = "This patch import link is invalid. Use a secure HTTPS link to a .3106 package.";
 "patch.error.remote_import" = "The patch could not be downloaded securely. Check the link and try again.";
@@ -263,7 +263,7 @@
 "kernel.footer_warning" = "In-memory only (not persistent). If it fails, relaunch the app before trying again.";
 "kernel.auto_run" = "Auto-run on launch";
 "kernel.failed_requires_relaunch" = "Relaunch the app before retrying.";
-"settings.supported_versions_footer" = "iOS 26.0–26.6.1 uses bad_query; 26.7–26.7.2 and 27.0–27.2 use worse_query. iOS 27.3 is supported on beta 1 only (build 24C5037i, checked by build number); Apple patched it in beta 2. worse_query requires an App Group.";
+"settings.supported_versions_footer" = "iOS 26.0–26.6.1 uses bad_query; 26.6.2–26.7.2 and 27.0–27.2 use worse_query. iOS 27.3 is supported on beta 1 only (build 24C5037i, checked by build number); Apple patched it in beta 2. worse_query requires an App Group.";
 "settings.sandbox_token" = "Sandbox Token";
 "settings.generate_token" = "Generate Token";
 "settings.token_footer" = "Available after exploit access succeeds.";
@@ -1222,9 +1222,9 @@
 "cleaner.progress" = "Cleaning %lld/%lld · freed %@ · now: %@";
 "preview.too_large" = "The file exceeds 200 MB and was not preloaded to avoid a long wait. Open it directly instead.";
 "backend.notice.title" = "Feature limited on this iOS version";
-"backend.notice.system_group" = "This feature writes to system group containers (MobileGestalt cache, etc.). The older iOS 26.0–26.6.1 exploit only reaches app and daemon containers, so writes here are unavailable; update to iOS 26.7+ or 27.x to use it.";
-"backend.notice.supervised" = "Supervised Mode writes a configuration profile inside a system group container. The older iOS 26.0–26.6.1 exploit cannot reach that path; update to iOS 26.7+ or 27.x.";
-"backend.notice.region" = "Region & Siri AI modify the MobileGestalt system cache. The older iOS 26.0–26.6.1 exploit cannot reach that path; update to iOS 26.7+ or 27.x.";
+"backend.notice.system_group" = "This feature writes to system group containers (MobileGestalt cache, etc.). The older iOS 26.0–26.6.1 exploit only reaches app and daemon containers, so writes here are unavailable; update to iOS 26.6.2+ or 27.x to use it.";
+"backend.notice.supervised" = "Supervised Mode writes a configuration profile inside a system group container. The older iOS 26.0–26.6.1 exploit cannot reach that path; update to iOS 26.6.2+ or 27.x.";
+"backend.notice.region" = "Region & Siri AI modify the MobileGestalt system cache. The older iOS 26.0–26.6.1 exploit cannot reach that path; update to iOS 26.6.2+ or 27.x.";
 "ack.gestaltx" = "Cross-check source for MobileGestalt preset keys and model mappings (GPL-3.0).";
 "ack.yumedit" = "Reference for Siri AI model mappings and region-change guardrails (GPL-3.0).";
 "ack.erosion_cn" = "Erosion Simplified-Chinese hardening fork: anti-bounce rules, type fidelity and the factory-baseline finding (GPL-3.0).";
@@ -1612,3 +1612,6 @@
 "unlock.log_empty" = "No log yet. Press the button above and each stage of the chain appears here.";
 "unlock.banner_title" = "Unlock required";
 "unlock.banner_detail" = "Tap to run the kernel chain and gain container access";
+"patch.error.container_changed" = "%@ now resolves to a different container, usually because the app was reinstalled or updated. The old backup was not written into that container. Delete this patch and apply it again on the current app.";
+"patch.error.backup_invalid" = "The patch's original backup is missing or no longer matches its verification digest. Reset the patch from the package, or delete the patch and re-import it.";
+"patch.error.recovery_failed" = "Restoration failed and NS V3 could not return every file to its state immediately before the operation. Fully close the target app or game and check Logs before trying again.";

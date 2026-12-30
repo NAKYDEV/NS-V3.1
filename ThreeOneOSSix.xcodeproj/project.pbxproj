@@ -20,6 +20,7 @@
 		3105A207 /* MG.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105A027; };
 		3105A209 /* bad_query.c in Sources */ = {isa = PBXBuildFile; fileRef = 3105A029; };
 		3106W200 /* worse_query.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106W030; };
+		3106HD01 /* WQHotdog.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106HD04; };
 		3106W201 /* SandboxAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W033; };
 		3106W901 /* SandboxDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W903; };
 		3106W905 /* GrantRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W907; };
@@ -204,6 +205,9 @@
 		3105A040 /* bad_query.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bad_query.h; sourceTree = "<group>"; };
 		3106W030 /* worse_query.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = worse_query.m; sourceTree = "<group>"; };
 		3106W031 /* worse_query.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = worse_query.h; sourceTree = "<group>"; };
+		3106HD02 /* WQHotdog.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQHotdog.h; sourceTree = "<group>"; };
+		3106HD03 /* WQHotdogSupport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQHotdogSupport.h; sourceTree = "<group>"; };
+		3106HD04 /* WQHotdog.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WQHotdog.m; sourceTree = "<group>"; };
 		3106W032 /* ThreeOneOSSix.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ThreeOneOSSix.entitlements; sourceTree = "<group>"; };
 		3106W033 /* SandboxAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxAccess.swift; sourceTree = "<group>"; };
 		3106W903 /* SandboxDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxDiagnostics.swift; sourceTree = "<group>"; };
@@ -442,6 +446,9 @@
 				3105A040 /* bad_query.h */,
 				3106W030 /* worse_query.m */,
 				3106W031 /* worse_query.h */,
+				3106HD04 /* WQHotdog.m */,
+				3106HD02 /* WQHotdog.h */,
+				3106HD03 /* WQHotdogSupport.h */,
 				3105A030 /* mcm_bridge.m */,
 				3105A041 /* mcm_bridge.h */,
 				3105F100 /* wallpaper_zip.c */,
@@ -721,6 +728,7 @@
 				3106Z004,
 				3105A205, 3105A206, 3105A207, 3105A209,
 				3106W200,
+				3106HD01,
 				3106W201,
 				3106W901,
 				3106W905,

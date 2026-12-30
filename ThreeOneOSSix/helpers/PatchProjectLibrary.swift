@@ -279,6 +279,22 @@ enum PatchProjectLibrary {
         }
     }
 
+    /// Drops a project's recovery receipts, journals and backups without
+    /// touching the target app/game. Used by the Force Delete fallback after
+    /// a restore failure; the patched files may remain in the target.
+    static func discardRecovery(
+        projectID: UUID,
+        fileManager: FileManager = .default
+    ) throws {
+        let backupRoot = try backupRootURL(fileManager: fileManager)
+        let projectDirectory = backupRoot.appendingPathComponent(
+            projectID.uuidString,
+            isDirectory: true
+        )
+        guard fileManager.fileExists(atPath: projectDirectory.path) else { return }
+        try fileManager.removeItem(at: projectDirectory)
+    }
+
     static func delete(_ item: PatchLibraryItem, fileManager: FileManager = .default) throws {
         let backupRoot = try backupRootURL(fileManager: fileManager)
         guard PatchTransaction.latestReceipt(

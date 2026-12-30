@@ -74,7 +74,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>NS V3 usa tu ubicación para verificar el dispositivo y la integridad de la licencia, y proteger NS Software frente a fraude o manipulación. La seguridad y la confianza son primero.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>3106 needs access to photos for wallpaper customization.</string>
+	<string>NS V3 necesita acceso a Fotos para acceder a las carpetas de las apps y aplicar parches en iOS 18.7.2–18.7.10, y para personalizar fondos de la app.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

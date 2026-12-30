@@ -120,6 +120,14 @@ enum DevicePatchService {
         return PatchTransaction.latestReceipt(projectID: projectID, backupRoot: backupRoot)
     }
 
+    /// Force-delete fallback: remove only the active receipt, journal and
+    /// backups for a project. Game files are not changed; a reinstall or
+    /// update of the game is the way back to its original files.
+    static func discardRecovery(projectID: UUID) throws {
+        try PatchProjectLibrary.discardRecovery(projectID: projectID)
+        log("patch: forced recovery cleanup project=\(projectID.uuidString)")
+    }
+
     private static func orderedBundleIdentifiers(in project: PatchProject) -> [String] {
         project.allBundleIdentifiers
     }

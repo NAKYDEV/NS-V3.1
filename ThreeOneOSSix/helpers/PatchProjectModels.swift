@@ -183,6 +183,9 @@ enum PatchPackageError: Error, Equatable {
     case targetOccupied(String)
     case projectAlreadyApplied
     case restoreTargetsChanged([String])
+    case restoreContainerChanged(String)
+    case restoreBackupInvalid
+    case restoreRecoveryFailed
     case activePatchCannotBeDeleted
     case privatePatchRequiresPassword
     case privateOperationFailed
@@ -209,6 +212,9 @@ extension PatchPackageError: LocalizedError {
         case .targetOccupied: return "patch.error.target_occupied"
         case .projectAlreadyApplied: return "patch.error.already_applied"
         case .restoreTargetsChanged: return "patch.error.restore_targets_changed"
+        case .restoreContainerChanged: return "patch.error.container_changed"
+        case .restoreBackupInvalid: return "patch.error.backup_invalid"
+        case .restoreRecoveryFailed: return "patch.error.recovery_failed"
         case .activePatchCannotBeDeleted: return "patch.error.active_delete"
         case .symbolicLinkUnsupported: return "patch.error.symlink"
         case .privatePatchRequiresPassword: return "patch.error.private_password"
@@ -235,6 +241,8 @@ extension PatchPackageError: LocalizedError {
             return bundleID
         case .restoreTargetsChanged(let paths):
             return paths.joined(separator: "\n")
+        case .restoreContainerChanged(let bundleID):
+            return bundleID
         default:
             return nil
         }

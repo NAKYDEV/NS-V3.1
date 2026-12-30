@@ -633,7 +633,7 @@ enum FileManagerService {
             )
         } catch {
             guard GrantRetry.isPermissionDenied(error),
-                  SandboxAccess.backend == .worseQuery else {
+                  SandboxAccess.backend == .worseQuery || SandboxAccess.backend == .hotd0g else {
                 throw error is FileManagerOperationError
                     ? error
                     : FileManagerOperationError.cannotCopy
@@ -728,7 +728,7 @@ enum FileManagerService {
             )
         } catch {
             guard GrantRetry.isPermissionDenied(error),
-                  SandboxAccess.backend == .worseQuery else {
+                  SandboxAccess.backend == .worseQuery || SandboxAccess.backend == .hotd0g else {
                 throw error is FileManagerOperationError
                     ? error
                     : FileManagerOperationError.cannotMove

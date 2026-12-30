@@ -419,6 +419,7 @@ enum PatchTransaction {
             ) {
                 for (index, item) in resolved.reversed().enumerated() {
                     try beforeWrite?(index)
+                    grantTargetParent(item.target)
                     if item.record.originalExisted {
                         let backup = transactionDirectory.appendingPathComponent(
                             item.record.backupFilename!
@@ -434,9 +435,26 @@ enum PatchTransaction {
 
             removeEmptyCreatedDirectories(createdDirectoryURLs, fileManager: fileManager)
         } catch let error as PatchPackageError {
-            if case .restoreTargetsChanged = error { throw error }
+            if case .restoreTargetsChanged = error {
+                log("patch: restore refused — targets changed: \(error)")
+                throw error
+            }
+            if case .restoreContainerChanged = error {
+                log("patch: restore refused — container changed: \(error)")
+                throw error
+            }
+            if case .restoreBackupInvalid = error {
+                log("patch: restore blocked — original backup invalid")
+                throw error
+            }
+            if case .restoreRecoveryFailed = error {
+                log("patch: restore recovery failed")
+                throw error
+            }
+            log("patch: restore failed — \(error)")
             throw PatchPackageError.restoreFailed
         } catch {
+            log("patch: restore failed — \(error)")
             throw PatchPackageError.restoreFailed
         }
     }
@@ -492,6 +510,7 @@ enum PatchTransaction {
             ) {
                 for (index, item) in resolved.enumerated() {
                     try beforeWrite?(index)
+                    grantTargetParent(item.target)
                     switch sources[index] {
                     case .file(let source):
                         try atomicCopy(
@@ -613,13 +632,13 @@ enum PatchTransaction {
         for (bundleID, expectedFingerprint) in identities {
             if let root = roots[bundleID] {
                 guard containerFingerprint(root) == expectedFingerprint else {
-                    throw PatchPackageError.restoreFailed
+                    throw PatchPackageError.restoreContainerChanged(bundleID)
                 }
                 continue
             }
             let root = PatchPathValidator.canonicalFileURL(try containerResolver(bundleID))
             guard containerFingerprint(root) == expectedFingerprint else {
-                throw PatchPackageError.restoreFailed
+                throw PatchPackageError.restoreContainerChanged(bundleID)
             }
             roots[bundleID] = root
         }
@@ -636,7 +655,7 @@ enum PatchTransaction {
         try records.map { record in
             guard let root = roots[record.bundleID],
                   containerFingerprint(root) == record.containerFingerprint else {
-                throw PatchPackageError.restoreFailed
+                throw PatchPackageError.restoreContainerChanged(record.bundleID)
             }
             let target = try PatchPathValidator.resolveContainedTargetURL(
                 relativePath: record.relativePath,
@@ -652,12 +671,12 @@ enum PatchTransaction {
             if record.originalExisted {
                 guard let backupFilename = record.backupFilename,
                       let expectedDigest = record.originalDigest else {
-                    throw PatchPackageError.restoreFailed
+                    throw PatchPackageError.restoreBackupInvalid
                 }
                 let backup = transactionDirectory.appendingPathComponent(backupFilename)
                 guard fileManager.fileExists(atPath: backup.path),
                       try digestFile(backup) == expectedDigest else {
-                    throw PatchPackageError.restoreFailed
+                    throw PatchPackageError.restoreBackupInvalid
                 }
             }
             return ResolvedRecord(record: record, target: target)
@@ -695,7 +714,7 @@ enum PatchTransaction {
         try directories.map { directory in
             guard let root = roots[directory.bundleID],
                   containerFingerprint(root) == directory.containerFingerprint else {
-                throw PatchPackageError.restoreFailed
+                throw PatchPackageError.restoreContainerChanged(directory.bundleID)
             }
             let target = try PatchPathValidator.resolveContainedTargetURL(
                 relativePath: directory.relativePath,
@@ -756,6 +775,7 @@ enum PatchTransaction {
         } catch {
             do {
                 for snapshot in snapshots.reversed() {
+                    grantTargetParent(snapshot.target)
                     if snapshot.existed, let snapshotURL = snapshot.snapshotURL {
                         try atomicCopy(snapshotURL, to: snapshot.target, fileManager: fileManager)
                     } else if fileManager.fileExists(atPath: snapshot.target.path) {
@@ -765,7 +785,7 @@ enum PatchTransaction {
                 try? fileManager.removeItem(at: recoveryDirectory)
             } catch {
                 // Keep the recovery directory when rollback cannot complete.
-                throw PatchPackageError.restoreFailed
+                throw PatchPackageError.restoreRecoveryFailed
             }
             throw error
         }
@@ -785,6 +805,7 @@ enum PatchTransaction {
                   values.isDirectory == true,
                   let contents = try? fileManager.contentsOfDirectory(atPath: directory.path),
                   contents.isEmpty else { continue }
+            grantTargetParent(directory)
             try? fileManager.removeItem(at: directory)
         }
     }
@@ -836,6 +857,7 @@ enum PatchTransaction {
         }
 
         for (record, target) in resolvedTargets.reversed() {
+            grantTargetParent(target)
             if record.originalExisted {
                 let backup = transactionDirectory.appendingPathComponent(record.backupFilename!)
                 try atomicCopy(backup, to: target, fileManager: fileManager)
@@ -959,6 +981,19 @@ enum PatchTransaction {
         guard rename(staging.path, target.path) == 0 else {
             throw PatchPackageError.applyFailed
         }
+    }
+
+    /// A container-root grant is not always enough to create the staging
+    /// file in a nested target directory on the newly added iOS 26.6.x route.
+    /// The apply path grants each target's parent before writing; restore,
+    /// reset and rollback need the same scope there. Deliberately scoped to
+    /// 26.6.2+ (26.6.x) so every other iOS version keeps the previous flow.
+    private static func grantTargetParent(_ target: URL) {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        guard version.majorVersion == 26,
+              version.minorVersion == 6,
+              version.patchVersion >= 2 else { return }
+        _ = SandboxAccess.grantCached(path: target.deletingLastPathComponent().path)
     }
 
     private static func atomicCopy(

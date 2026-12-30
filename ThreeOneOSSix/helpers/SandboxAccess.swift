@@ -4,11 +4,13 @@ import Foundation
 ///
 /// - `kernel`: iOS 17/18 kernel exploit chain (unchanged from 3105).
 /// - `badQuery`: the original bad_query grant for iOS 26.0–26.6.1.
-/// - `worseQuery`: worse_query sandbox escape for iOS 26.7+ and 27.x.
+/// - `worseQuery`: worse_query sandbox escape for iOS 26.6.2+ and 27.x.
+/// - `hotd0g`: app-container sandbox escape for patched iOS 18.7.2–18.7.10.
 enum SandboxBackend: String {
     case kernel
     case badQuery
     case worseQuery
+    case hotd0g
     case unsupported
 
     var displayName: String {
@@ -16,6 +18,7 @@ enum SandboxBackend: String {
         case .kernel: return "kernel"
         case .badQuery: return "bad_query"
         case .worseQuery: return "worse_query"
+        case .hotd0g: return "hotd0g"
         case .unsupported: return "unsupported"
         }
     }
@@ -40,6 +43,9 @@ enum SandboxAccess {
         if ExploitSupportPolicy.supportsBadQuery(major: v.major, minor: v.minor, patch: v.patch) {
             return .badQuery
         }
+        if ExploitSupportPolicy.supportsHotd0g(major: v.major, minor: v.minor, patch: v.patch) {
+            return .hotd0g
+        }
         return .unsupported
     }
 
@@ -60,6 +66,10 @@ enum SandboxAccess {
             return true
         case .worseQuery:
             return AppInfo.versionTuple.major >= 27
+        case .hotd0g:
+            // App containers (and Media/Library) are reachable; MobileGestalt
+            // and system-group paths under /private/var/containers are not.
+            return false
         case .unsupported:
             return false
         }
@@ -67,14 +77,14 @@ enum SandboxAccess {
 
     /// True when the current backend can reach Shared/SystemGroup containers
     /// (MobileGestalt cache, ConfigurationProfiles → Supervised Mode, …).
-    /// Only worse_query grants those on iOS 26.7+; the bad_query backend
+    /// Only worse_query grants those on iOS 26.6.2+; the bad_query backend
     /// (iOS 26.0–26.6.1) covers app/daemon/group containers only, and the
     /// kernel backend reaches whatever the kernel permits but historically
     /// the 3105 lineage used it without SystemGroup writes.
     static var systemGroupWritable: Bool {
         // kernel (iOS 17/18) escapes the sandbox entirely and reaches system
-        // groups; worse_query grants them on 26.7+/27. Only bad_query
-        // (26.0-26.6.1) cannot.
+        // groups; worse_query grants them on 26.6.2+/27. Only bad_query
+        // (26.0-26.6.1) and hotd0g (18.7.2-18.7.10) cannot.
         backend == .worseQuery || backend == .kernel
     }
 
@@ -116,6 +126,17 @@ enum SandboxAccess {
                 release(handle)
                 return true
             }
+            return false
+        case .hotd0g:
+            // This also bootstraps hotd0g's XPC connection and, on iOS 18,
+            // its FileProvider carrier. Patch operations never run against an
+            // unverified handle.
+            let handle = grant(path: ContainerStore.appDataRoot, writable: true)
+            if handle >= 0 {
+                release(handle)
+                return true
+            }
+            log("sandbox: hotd0g probe failed — check the carrier and access logs")
             return false
         case .worseQuery:
             guard let group = appGroup,
@@ -174,7 +195,14 @@ enum SandboxAccess {
         probeCacheLock.lock()
         probeCache = nil
         probeCacheLock.unlock()
-        worse_query_invalidate_caches()
+        switch backend {
+        case .worseQuery:
+            worse_query_invalidate_caches()
+        case .hotd0g:
+            dropHotd0gGrants()
+        default:
+            break
+        }
     }
 
     private static let repairLock = NSLock()
@@ -219,6 +247,8 @@ enum SandboxAccess {
                 pathC = clean.utf8CString.map { Int8($0) }
                 handle = writable ? worse_query_grant_ex(&pathC, 1) : worse_query_grant(&pathC)
             }
+        case .hotd0g:
+            handle = wq_hotdog_token(clean)
         case .unsupported:
             handle = -1
         }
@@ -232,12 +262,25 @@ enum SandboxAccess {
     private static let persistentGrantLock = NSLock()
     private static var persistentGrants: [String: Int64] = [:]
 
+    /// Releases the extension handles cached for hotd0g and drops its XPC and
+    /// carrier caches. The next grant reconnects and re-runs carrier discovery.
+    private static func dropHotd0gGrants() {
+        persistentGrantLock.lock()
+        let handles = persistentGrants.values.filter { $0 >= 0 }
+        persistentGrants.removeAll()
+        persistentGrantLock.unlock()
+        for handle in handles {
+            _ = releaseSandboxExtension(handle)
+        }
+        wq_hotdog_reset()
+    }
+
     /// Reuses a sandbox extension for the lifetime of the process. On iOS 26
     /// bad_query every fresh grant is a full XPC round trip; patch folders do
     /// not change between injections, so asking again only adds delay.
     static func grantCached(path: String) -> Int64 {
         let clean = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
-        guard backend == .badQuery || backend == .worseQuery else {
+        guard backend == .badQuery || backend == .worseQuery || backend == .hotd0g else {
             return grant(path: clean)
         }
         persistentGrantLock.lock()
@@ -268,12 +311,18 @@ enum SandboxAccess {
     /// write hits EPERM/EACCES despite a successful grant — a stale token in
     /// the LRU cache is the usual suspect.
     static func invalidateWorseQueryCache() {
-        guard backend == .worseQuery else { return }
-        worse_query_forget_all()
+        switch backend {
+        case .worseQuery:
+            worse_query_forget_all()
+        case .hotd0g:
+            dropHotd0gGrants()
+        default:
+            return
+        }
         probeCacheLock.lock()
         probeCache = nil
         probeCacheLock.unlock()
-        log("sandbox: worse_query token cache invalidated")
+        log("sandbox: \(backend.displayName) token cache invalidated")
     }
 
     /// Grant → body → on EPERM/EACCES drop the token cache, re-grant and
@@ -283,7 +332,7 @@ enum SandboxAccess {
     ///   ignored the handle.
     /// - badQuery (26.0–26.6.1): legacy grant-then-run semantics, no retry
     ///   (that backend has its own, already-verified behavior).
-    /// - worseQuery (26.7+/27): the full retry chain via GrantRetry.withRetry.
+    /// - worseQuery (26.6.2+/27): the full retry chain via GrantRetry.withRetry.
     ///
     /// macOS harness note: on macOS the backend resolves to worseQuery
     /// (Darwin 27) but grants are meaningless — grant returns -1 and the
@@ -300,7 +349,7 @@ enum SandboxAccess {
         case .badQuery:
             _ = grant(path: directory)
             return try body()
-        case .worseQuery:
+        case .worseQuery, .hotd0g:
 #if os(iOS)
             return try GrantRetry.withRetry(
                 directory: directory,
@@ -331,6 +380,8 @@ enum SandboxAccess {
             bad_query_release(handle)
         case .worseQuery:
             worse_query_release(handle)
+        case .hotd0g:
+            _ = releaseSandboxExtension(handle)
         case .unsupported:
             break
         }

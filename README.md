@@ -21,10 +21,10 @@
 | 当前版本 | **3.2.8**（正式版） |
 | 当前发布 | **v3.2.8**（build 33，2026-11-20：沙箱访问缓存自愈（修复未识别容器/清理只统计自身）+ 设置页“重置访问缓存”；地区改为 RegionInfoFromSysconfig 优先并显示双键与修改模式；MobileGestalt CacheData 槽位读取（音频/快门/健康/AI 开关真实状态与写入）；伪监管残留体检与资产铭牌；更新弹窗改为「取消 / 更新」；A10 常量修正。SHA256 以 `dist/SHA256SUMS.txt` 为准） |
 | 上一版本 | **v3.2.7**（build 26，2026-11-19：单页引导、韩语、SQLite 旁路文件、plist 日期/体积、A10+iOS17 拒绝、越狱检测、regionInfo 双键、区域 15 项、Wi-Fi 互传、chmod、显式 Unlock；SHA256 以 `dist/SHA256SUMS.txt` 为准） |
-| 支持系统 | iOS 17.0–18.7.1 · 26.0–26.6.1 · 26.7–26.7.2 · 27.0–27.2 · 27.3 beta 1（按 build 号校验，`24C5037i`） |
+| 支持系统 | iOS 17.0–18.7.1 · 26.0–26.6.1 · 26.6.2–26.7.2 · 27.0–27.2 · 27.3 beta 1（按 build 号校验，`24C5037i`） |
 | 访问后端 | kernel / `bad_query` / `worse_query`（按系统版本自动选择） |
 | 界面语言 | 简体中文 · English · Tiếng Việt · 한국어 |
-| 签名要求 | iOS 26.7+ / 27.x 需要 App Group entitlement |
+| 签名要求 | iOS 26.6.2+ / 27.x 需要 App Group entitlement |
 | Bundle ID | `com.qingtang.3106` |
 | 仓库 | <https://github.com/QuinnTang74/3106.git> |
 
@@ -140,7 +140,7 @@
 | iOS 17 | 17.0–17.7.x | 内核链路 |
 | iOS 18 | 18.0–18.7.1 | 内核链路（18.7.2 起 Apple 已修补 CVE-2025-43520，不可支持） |
 | iOS 26 | 26.0–26.6.1 | `bad_query` |
-| iOS 26 | 26.7–26.7.2 | `worse_query` |
+| iOS 26 | 26.6.2–26.7.2 | `worse_query` |
 | iOS 27 | 27.0–27.2 | `worse_query` |
 | iOS 27 | 27.3 beta 1（`24C5037i`） | `worse_query`（按 build 号白名单校验；beta 2 起已被 Apple 修补） |
 

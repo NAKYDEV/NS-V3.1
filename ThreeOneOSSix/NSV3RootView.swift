@@ -198,7 +198,10 @@ final class NSV3SyncCenter: ObservableObject {
     func retrySync(session: NSV3Session?) async {
         guard let session else { return }
         await ping(session: session)
-        guard online == true else { return }
+        guard online == true else {
+            installed = NSV3Patches.installedCount()
+            return
+        }
         await syncAll(session: session)
         await ensureBackground(session: session)
     }
@@ -286,6 +289,16 @@ struct NSV3PrivacyCover: View {
     }
 }
 
+/// SwiftUI proposes the frame size but a UIViewRepresentable returning a
+/// UIImageView would otherwise adopt the image's intrinsic pixel size and get
+/// center-cropped by the circular clip. Returning the proposed size keeps the
+/// frame; contentMode (.scaleAspectFit / .scaleAspectFill) then fits the image.
+private func nsv3ImageSize(_ proposal: ProposedViewSize, intrinsic: CGSize) -> CGSize {
+    let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? intrinsic.width
+    let height = proposal.height.flatMap { $0.isFinite ? $0 : nil } ?? intrinsic.height
+    return CGSize(width: width, height: height)
+}
+
 struct NSV3GIFBackgroundView: UIViewRepresentable {
     let url: URL
 
@@ -307,7 +320,12 @@ struct NSV3GIFBackgroundView: UIViewRepresentable {
         if context.coordinator.url != url {
             context.coordinator.url = url
             view.image = NSV3GIFLoader.animatedImage(url)
+            view.startAnimating()
         }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        nsv3ImageSize(proposal, intrinsic: uiView.intrinsicContentSize)
     }
 }
 
@@ -363,6 +381,13 @@ enum NSV3GIFLoader {
         guard !frames.isEmpty else { return nil }
         return UIImage.animatedImage(with: frames, duration: max(duration, 0.1))
     }
+
+    /// True when the data holds more than one frame (GIF/APNG-style image).
+    static func isAnimated(data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+        return CGImageSourceGetCount(source) > 1
+    }
+
 }
 
 enum NSV3ProfileStore {
@@ -453,7 +478,6 @@ enum NSV3ProfileStore {
 
 struct NSV3ProfileImageView: UIViewRepresentable {
     var data: Data? = nil
-    var image: UIImage? = nil
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView()
@@ -464,13 +488,13 @@ struct NSV3ProfileImageView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIImageView, context: Context) {
-        if let image {
-            view.image = image
-        } else {
-            view.image = NSV3ProfileStore.image(for: data)
-        }
+        view.image = NSV3ProfileStore.image(for: data)
         view.transform = .identity
         view.startAnimating()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        nsv3ImageSize(proposal, intrinsic: uiView.intrinsicContentSize)
     }
 }
 
@@ -544,6 +568,10 @@ struct NSV3DiscordAvatarView: UIViewRepresentable {
         }
         view.startAnimating()
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        nsv3ImageSize(proposal, intrinsic: uiView.intrinsicContentSize)
+    }
 }
 
 enum NSV3MediaStore {
@@ -593,6 +621,11 @@ struct NSV3StoredMediaImageView: UIViewRepresentable {
         } else {
             view.image = UIImage(named: fallbackName)
         }
+        view.startAnimating()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        nsv3ImageSize(proposal, intrinsic: uiView.intrinsicContentSize)
     }
 }
 
@@ -1303,11 +1336,40 @@ extension NSV3PatchInfo {
     var isCuelloV2: Bool {
         title == "Cuello V2"
     }
+
+    var isHoloArmas: Bool {
+        title.lowercased().hasPrefix("holo arma")
+    }
+
+    var isHoloPersonaje: Bool {
+        title.lowercased().hasPrefix("holo personaje")
+    }
+
+    /// One patch per kind can stay active: one aimbot (with or without
+    /// antenna), one Holo armas and one Holo personaje. Two patches of the
+    /// same kind remain mutually exclusive.
+    func canRunAlongside(_ other: NSV3PatchInfo) -> Bool {
+        coexistenceGroup != other.coexistenceGroup
+    }
+
+    private var coexistenceGroup: CoexistenceGroup {
+        if isHoloArmas { return .holoArmas }
+        if isHoloPersonaje { return .holoPersonaje }
+        return .aimbot
+    }
+
+    private enum CoexistenceGroup: Equatable {
+        case aimbot
+        case holoArmas
+        case holoPersonaje
+    }
 }
 
 enum NSV3PatchCategory: String, CaseIterable, Identifiable {
     case aimbot
     case aimbotWithAntenna
+    case holoArm
+    case holoPJ
 
     var id: String { rawValue }
 
@@ -1315,6 +1377,8 @@ enum NSV3PatchCategory: String, CaseIterable, Identifiable {
         switch self {
         case .aimbot: return "Aimbots"
         case .aimbotWithAntenna: return "Aimbots con antena"
+        case .holoArm: return "Holo armas"
+        case .holoPJ: return "Holo personajes"
         }
     }
 
@@ -1322,13 +1386,17 @@ enum NSV3PatchCategory: String, CaseIterable, Identifiable {
         switch self {
         case .aimbot: return "scope"
         case .aimbotWithAntenna: return "antenna.radiowaves.left.and.right"
+        case .holoArm: return "sparkles"
+        case .holoPJ: return "person.fill"
         }
     }
 }
 
 extension NSV3PatchInfo {
     var patchCategory: NSV3PatchCategory {
-        isWithAntenna ? .aimbotWithAntenna : .aimbot
+        if isHoloArmas { return .holoArm }
+        if isHoloPersonaje { return .holoPJ }
+        return isWithAntenna ? .aimbotWithAntenna : .aimbot
     }
 
     var displayTitle: String {
@@ -1395,6 +1463,9 @@ struct NSV3FunctionsView: View {
     @State private var activeIDs: Set<UUID> = []
     @State private var operation: NSV3PatchOperation?
     @State private var category: NSV3PatchCategory = .aimbot
+    @State private var failedRestorePatch: NSV3PatchInfo?
+    @State private var failedRestoreDetail = ""
+    @State private var showRestoreFailure = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 8),
@@ -1438,10 +1509,34 @@ struct NSV3FunctionsView: View {
             if let saved = NSV3PatchCategory(rawValue: UserDefaults.standard.string(forKey: "nsv3.functions.category") ?? "") {
                 category = saved
             }
+            ensureAvailableCategory()
+        }
+        .onChange(of: game) { _ in
+            ensureAvailableCategory()
         }
         .onChange(of: syncCenter.installed) { _ in
             patchStore.reload()
             refreshActive()
+        }
+        .alert("No se pudo desactivar el parche", isPresented: $showRestoreFailure) {
+            Button("Reintentar") {
+                guard let patch = failedRestorePatch else { return }
+                Task { await toggle(patch) }
+            }
+            Button("Forzar eliminación", role: .destructive) {
+                guard let patch = failedRestorePatch else { return }
+                Task { await forceDeleteRecovery(patch) }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text(
+                "\(failedRestoreDetail)\n\n"
+                + "Si el juego está abierto, ciérralo por completo y pulsa Reintentar.\n\n"
+                + "Forzar eliminación borra el recibo y las copias de seguridad de NS V3, "
+                + "pero NO restaura los archivos del juego: los cambios del parche pueden seguir aplicados. "
+                + "Después, reinstala o actualiza el juego para volver al original. "
+                + "No apliques otro parche a ese juego hasta reinstalarlo o actualizarlo."
+            )
         }
     }
 
@@ -1472,6 +1567,15 @@ struct NSV3FunctionsView: View {
 
     private var availableCategories: [NSV3PatchCategory] {
         NSV3PatchCategory.allCases.filter { !patches(in: $0).isEmpty }
+    }
+
+    /// Holo only exists for FF Normal. If the selected category is not
+    /// available for the current game (for example after switching to FF
+    /// MAX), fall back to the first category instead of showing an empty list.
+    private func ensureAvailableCategory() {
+        guard !availableCategories.contains(category), let first = availableCategories.first else { return }
+        category = first
+        UserDefaults.standard.set(first.rawValue, forKey: "nsv3.functions.category")
     }
 
     private func patches(in category: NSV3PatchCategory) -> [NSV3PatchInfo] {
@@ -1616,7 +1720,7 @@ struct NSV3FunctionsView: View {
                 let previous = NSV3Patches.entries.filter { other in
                     guard other.game == info.game, other.uuid != info.uuid,
                           let otherID = UUID(uuidString: other.uuid) else { return false }
-                    return activeIDs.contains(otherID)
+                    return activeIDs.contains(otherID) && !info.canRunAlongside(other)
                 }
                 try await Task.detached(priority: .userInitiated) {
                     let receipts = previous.compactMap { other -> PatchTransactionReceipt? in
@@ -1652,11 +1756,45 @@ struct NSV3FunctionsView: View {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
             statusMessage = "No se pudo cambiar el parche: \(error.localizedDescription)"
+            if wasActive {
+                failedRestorePatch = info
+                failedRestoreDetail = error.localizedDescription
+                showRestoreFailure = true
+            }
             patchStore.reload()
             refreshActive()
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
         withAnimation(.easeInOut(duration: 0.22)) { operation = nil }
+        workingID = nil
+    }
+
+    /// NS V2/3105 fallback: after a restore failure, allow the user to drop
+    /// NS V3's receipt and backups so the patch can be toggled off. Game files
+    /// are intentionally not touched; the alert explains that reinstalling or
+    /// updating the game is required to return to its original files.
+    private func forceDeleteRecovery(_ info: NSV3PatchInfo) async {
+        guard workingID == nil, let id = patchID(info) else { return }
+        workingID = info.uuid
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        await Task.yield()
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try DevicePatchService.discardRecovery(projectID: id)
+            }.value
+            activeIDs.remove(id)
+            failedRestorePatch = nil
+            statusMessage = "\(info.title): eliminado a la fuerza. Los cambios del parche pueden seguir en el juego; reinstala o actualiza el juego antes de aplicar otro parche."
+            notifications.show(
+                title: "Parche eliminado a la fuerza",
+                message: "Se borraron el recibo y las copias de seguridad. El juego puede seguir con los cambios; reinstálalo o actualízalo para volver al original.",
+                style: .info
+            )
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        } catch {
+            statusMessage = "No se pudo forzar la eliminación: \(error.localizedDescription)"
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
         workingID = nil
     }
 
@@ -1779,11 +1917,15 @@ private struct NSV3Version: Identifiable {
 
 struct NSV3CompatibilityView: View {
     let accent: Color
+    @AppStorage("nsv3.animations") private var animations = true
+    @State private var appeared = false
+    @State private var pulse = false
 
     private let versions: [NSV3Version] = [
         NSV3Version(id: "iOS 17.0 – 18.7.1", detail: "Kernel · A10 no permitido en iOS 17", method: "kernel"),
+        NSV3Version(id: "iOS 18.7.2 – 18.7.10", detail: "hotd0g · contenedores de apps · sin App Group", method: "hotd0g"),
         NSV3Version(id: "iOS 26.0 – 26.6.1", detail: "Acceso por bad_query", method: "bad_query"),
-        NSV3Version(id: "iOS 26.7 – 26.7.2", detail: "worse_query · requiere App Group", method: "worse_query"),
+        NSV3Version(id: "iOS 26.6.2 – 26.7.2", detail: "worse_query · requiere App Group", method: "worse_query"),
         NSV3Version(id: "iOS 27.0 – 27.2", detail: "worse_query · requiere App Group", method: "worse_query"),
         NSV3Version(id: "iOS 27.3 beta 1", detail: "Build 24C5037i · App Group", method: "verificada")
     ]
@@ -1809,28 +1951,59 @@ struct NSV3CompatibilityView: View {
                     titleSize: 41
                 )
                 deviceCard
-                sectionLabel("VERSIONES DE iOS", trailing: "3106 3.2.8")
-                VStack(spacing: 5) {
-                    ForEach(versions) { version in
-                        versionRow(version)
+                sectionLabel("VERSIONES DE iOS", trailing: "SOPORTE")
+                VStack(spacing: 6) {
+                    ForEach(Array(versions.enumerated()), id: \.offset) { entry in
+                        versionRow(entry.element, index: entry.offset)
                     }
                 }
                 sectionLabel("MODELOS", trailing: "COMPATIBLES")
                 modelBox
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: appeared ? 0 : 10)
+                    .animation(
+                        animations ? .easeOut(duration: 0.5).delay(0.34) : nil,
+                        value: appeared
+                    )
                 warningBox
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: appeared ? 0 : 10)
+                    .animation(
+                        animations ? .easeOut(duration: 0.5).delay(0.42) : nil,
+                        value: appeared
+                    )
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 120)
         }
         .scrollIndicators(.hidden)
+        .onAppear {
+            appeared = true
+            if animations { pulse = true }
+        }
+    }
+
+    private var statusTint: Color {
+        supported ? NSV3Theme.mint : NSV3Theme.warm
     }
 
     private var deviceCard: some View {
         HStack(spacing: 10) {
             ZStack {
+                if animations {
+                    Circle()
+                        .stroke(statusTint.opacity(0.45), lineWidth: 1.2)
+                        .frame(width: 31, height: 31)
+                        .scaleEffect(pulse ? 1.55 : 1.0)
+                        .opacity(pulse ? 0 : 0.85)
+                        .animation(
+                            .easeInOut(duration: 1.9).repeatForever(autoreverses: false),
+                            value: pulse
+                        )
+                }
                 Circle()
-                    .fill(supported ? NSV3Theme.mint.opacity(0.28) : NSV3Theme.warm.opacity(0.25))
+                    .fill(statusTint.opacity(0.26))
                     .frame(width: 31, height: 31)
                 Image(systemName: supported ? "checkmark" : "xmark")
                     .font(.system(size: 13, weight: .bold))
@@ -1876,35 +2049,79 @@ struct NSV3CompatibilityView: View {
         .padding(.top, 7)
     }
 
-    private func versionRow(_ version: NSV3Version) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(NSV3Theme.mint)
-                .frame(width: 6, height: 6)
-                .shadow(color: NSV3Theme.mint.opacity(0.8), radius: 4)
-            VStack(alignment: .leading, spacing: 1) {
+    private func methodTint(_ method: String) -> Color {
+        switch method {
+        case "kernel": return NSV3Theme.mint
+        case "bad_query": return accent
+        case "worse_query": return Color(red: 0.68, green: 0.50, blue: 1.0)
+        case "hotd0g": return Color(red: 0.42, green: 0.76, blue: 0.96)
+        default: return NSV3Theme.warm
+        }
+    }
+
+    private func methodIcon(_ method: String) -> String {
+        switch method {
+        case "kernel": return "cpu"
+        case "bad_query": return "key.fill"
+        case "worse_query": return "wrench.and.screwdriver.fill"
+        case "hotd0g": return "externaldrive.fill"
+        default: return "checkmark.seal.fill"
+        }
+    }
+
+    private func versionRow(_ version: NSV3Version, index: Int) -> some View {
+        let tint = methodTint(version.method)
+        return HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(tint.opacity(0.16))
+                    .frame(width: 34, height: 34)
+                Image(systemName: methodIcon(version.method))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            VStack(alignment: .leading, spacing: 2) {
                 Text(version.id)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.white)
                 Text(version.detail)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.white.opacity(0.52))
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.54))
             }
             Spacer(minLength: 4)
-            Text(version.method)
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.62))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.white.opacity(0.06))
-                )
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 5, height: 5)
+                    .shadow(color: tint.opacity(0.8), radius: 3)
+                Text(version.method)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(tint.opacity(0.95))
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(tint.opacity(0.13), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.28), lineWidth: 0.6))
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-        .nsv3Glass(radius: 17)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .nsv3Glass(radius: 19)
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(tint.opacity(0.9))
+                .frame(width: 3, height: 24)
+                .padding(.leading, 0)
+        }
+        .shadow(color: tint.opacity(0.12), radius: 10, x: 0, y: 4)
+        .opacity(appeared ? 1 : 0)
+        .offset(y: appeared ? 0 : 14)
+        .animation(
+            animations
+                ? .spring(response: 0.55, dampingFraction: 0.84).delay(Double(index) * 0.055)
+                : nil,
+            value: appeared
+        )
     }
 
     private var modelBox: some View {
@@ -1912,7 +2129,7 @@ struct NSV3CompatibilityView: View {
             Text("iPhone XS / XS Max / XR y posteriores")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(.white)
-            Text("iOS 17–18.7.1 · iPhone 11 y posteriores en iOS 26–27.2. iPad que ejecute una versión compatible. A10 (iPhone 7, iPad 6/7): sin kernel en iOS 17.")
+            Text("iOS 17–18.7.1 (kernel) · iOS 18.7.2–18.7.10 (hotd0g para parches y carpetas de apps) · iPhone 11 y posteriores en iOS 26–27.2. iPad que ejecute una versión compatible. A10 (iPhone 7, iPad 6/7): sin kernel en iOS 17.")
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.64))
                 .fixedSize(horizontal: false, vertical: true)
@@ -1924,7 +2141,7 @@ struct NSV3CompatibilityView: View {
     }
 
     private var warningBox: some View {
-        Text("No compatible: iOS 15–16, iOS 18.7.2+, iOS 27.3 beta 2+ o builds no verificadas. Sin jailbreak. App Group obligatorio para worse_query.")
+        Text("No compatible: iOS 15–16, iOS 18.7.11+, iOS 27.3 beta 2+ o builds no verificadas. En iOS 18.7.2–18.7.10, hotd0g permite aplicar parches en contenedores de apps; MobileGestalt y Supervised Mode necesitan kernel. Sin jailbreak. App Group obligatorio solo para worse_query.")
             .font(.system(size: 9.5))
             .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.84).opacity(0.78))
             .fixedSize(horizontal: false, vertical: true)
@@ -2129,6 +2346,29 @@ struct NSV3SettingsView: View {
                     return
                 }
                 selectedPhotoItem = nil
+                if NSV3GIFLoader.isAnimated(data: data) {
+                    do {
+                        try NSV3ProfileStore.saveAvatar(data)
+                        pendingAvatarData = nil
+                        pendingAvatarIsNew = false
+                        avatarCropApplied = false
+                        avatarCropError = nil
+                        avatarRevision = Date().timeIntervalSince1970
+                        NSV3Haptics.success()
+                        notifications.show(
+                            title: "GIF de perfil guardado",
+                            message: "Tu avatar conserva la animación y se ve completo dentro del círculo.",
+                            style: .success
+                        )
+                    } catch {
+                        notifications.show(
+                            title: "No se pudo guardar el GIF",
+                            message: error.localizedDescription,
+                            style: .info
+                        )
+                    }
+                    return
+                }
                 pendingAvatarData = data
                 pendingAvatarIsNew = true
                 avatarCropApplied = false
@@ -2392,6 +2632,10 @@ struct NSV3SettingsView: View {
         showAvatarCrop = true
     }
 
+    private var hasAvatarToAdjust: Bool {
+        avatarRevision > 0 && NSV3ProfileStore.avatarData() != nil
+    }
+
     private var accountCard: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 12) {
@@ -2408,16 +2652,32 @@ struct NSV3SettingsView: View {
                         )
                     )
                     .shadow(color: accent.opacity(0.52), radius: 13)
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(accent.opacity(0.92), in: Circle())
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 0.8))
+                    HStack(alignment: .bottom, spacing: 2) {
+                        if hasAvatarToAdjust {
+                            Button {
+                                beginAdjustingAvatar()
+                            } label: {
+                                Image(systemName: "crop")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(accent.opacity(0.78), in: Circle())
+                                    .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.7))
+                            }
+                            .buttonStyle(NSV3PressStyle())
+                            .accessibilityLabel("Ajustar foto actual")
+                        }
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 24, height: 24)
+                                .background(accent.opacity(0.92), in: Circle())
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 0.8))
+                        }
+                        .buttonStyle(NSV3PressStyle())
+                        .accessibilityLabel("Cambiar foto de perfil")
                     }
-                    .buttonStyle(NSV3PressStyle())
-                    .accessibilityLabel("Cambiar foto de perfil")
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
@@ -2565,25 +2825,6 @@ struct NSV3SettingsView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                }
-                .buttonStyle(NSV3PressStyle())
-            }
-            if avatarRevision > 0, NSV3ProfileStore.avatarData() != nil {
-                Button {
-                    beginAdjustingAvatar()
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "crop")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("Ajustar foto actual")
-                        Spacer(minLength: 4)
-                    }
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.78))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 }
                 .buttonStyle(NSV3PressStyle())
             }
@@ -3755,15 +3996,16 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.30"
-    static let build = 30
+    static let version = "3.39"
+    static let build = 39
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Foto de perfil: mueve el círculo sobre la foto completa y se guarda exactamente esa zona, sin zoom automático.",
-        "Botón Ajustar foto actual para volver a encuadrar sin empezar de cero.",
-        "Botón de Términos de seguridad en el login: se acepta una vez, se puede volver a leer y encadena el permiso de ubicación.",
-        "Ubicación: permiso solicitado tras aceptar el aviso y datos GPS exactos en la telemetría.",
-        "Discord: la foto GIF y el nombre en DEVS se toman del perfil conectado."
+        "iOS 18.7.2–18.7.10: hotd0g permite aplicar y restaurar parches en las carpetas de Free Fire.",
+        "Aimbot + Holo armas + Holo personaje se pueden activar a la vez; nunca dos del mismo tipo.",
+        "Holo armas y Holo personaje verde para Free Fire Normal se descargan desde Zyron.",
+        "Se mantiene kernel en iOS 17–18.7.1, bad_query en 26.0–26.6.1 y worse_query en 26.6.2–27.2.",
+        "En iOS 18.7.10 hotd0g cubre los contenedores de las apps; MobileGestalt y Supervised Mode no están disponibles sin kernel.",
+        "Se mantienen el recibo de transacción, la restauración y Forzar eliminación de NS V3."
     ]
 }
 
@@ -4798,7 +5040,6 @@ struct NSV3AvatarCropView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var cropX = 0.5
     @State private var cropY = 0.5
-    @State private var cropSize = 1.0
     @State private var dragStartX: Double?
     @State private var dragStartY: Double?
 
@@ -4825,7 +5066,7 @@ struct NSV3AvatarCropView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(accent)
                 }
-                Text("La foto se muestra completa. Mueve el círculo para elegir la zona que será tu avatar; no se aplica zoom automático.")
+                Text("La foto se muestra completa. Mueve la bolita para elegir la zona que será tu avatar; el tamaño es fijo y no se amplía la foto.")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
@@ -4843,33 +5084,14 @@ struct NSV3AvatarCropView: View {
                     }
                 }
                 .frame(height: previewHeight)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Tamaño de la zona")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.72))
-                        Spacer()
-                        Text("\(Int((cropSize * 100).rounded())) %")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                            .foregroundStyle(accent)
-                    }
-                    Slider(value: $cropSize, in: 0.35...1.0)
-                        .tint(accent)
-                    Text("100 % usa la zona más grande posible sin ampliar la foto. Si reduces el círculo, tú eliges la zona.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 10) {
-                    Button("Centrar") {
-                        cropX = 0.5
-                        cropY = 0.5
-                    }
-                    Button("Restablecer") {
-                        cropX = 0.5
-                        cropY = 0.5
-                        cropSize = 1.0
-                    }
+                Button {
+                    cropX = 0.5
+                    cropY = 0.5
+                } label: {
+                    Text("Centrar")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(.white.opacity(0.08), in: Capsule())
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.8))
@@ -4890,7 +5112,7 @@ struct NSV3AvatarCropView: View {
             width: fitted.width,
             height: fitted.height
         )
-        let sideInImage = min(imageSize.width, imageSize.height) * CGFloat(cropSize)
+        let sideInImage = min(imageSize.width, imageSize.height)
         let radiusX = sideInImage / max(2 * imageSize.width, 1)
         let radiusY = sideInImage / max(2 * imageSize.height, 1)
         let centerX = min(max(CGFloat(cropX), radiusX), 1 - radiusX)
@@ -4958,7 +5180,7 @@ struct NSV3AvatarCropView: View {
     }
 
     private func clampedCenter(x: Double, y: Double, imageSize: CGSize) -> CGPoint {
-        let side = min(imageSize.width, imageSize.height) * CGFloat(cropSize)
+        let side = min(imageSize.width, imageSize.height)
         let radiusX = side / max(2 * imageSize.width, 1)
         let radiusY = side / max(2 * imageSize.height, 1)
         return CGPoint(
@@ -4976,7 +5198,7 @@ struct NSV3AvatarCropView: View {
     private func makeCroppedImage(_ image: UIImage) -> UIImage? {
         let size = image.size
         guard size.width > 0, size.height > 0 else { return nil }
-        let side = min(size.width, size.height) * CGFloat(cropSize)
+        let side = min(size.width, size.height)
         let center = clampedCenter(x: cropX, y: cropY, imageSize: size)
         let sourceRect = CGRect(
             x: center.x * size.width - side / 2,
