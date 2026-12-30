@@ -306,7 +306,8 @@ enum SandboxAccess {
     private static let hotd0gCarrierLock = NSLock()
     private static var hotd0gCarrierConfirmed = false
     private static var lastHotd0gCarrierAttempt: Date = .distantPast
-    private static let hotd0gCarrierRetryInterval: TimeInterval = 60
+    /// Minimum gap between local-carrier attempts when none is ready.
+    private static let hotd0gCarrierRetryInterval: TimeInterval = 30
 
     /// On iOS 18 hotd0g needs a FileProvider carrier. The app's own shared
     /// Documents folder is exposed through LocalStorage; a small file in it
