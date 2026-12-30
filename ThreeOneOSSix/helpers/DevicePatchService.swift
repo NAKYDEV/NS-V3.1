@@ -9,7 +9,7 @@ enum DevicePatchService {
                 backupRoot: try PatchProjectLibrary.backupRootURL(),
                 containerResolver: { bundleID in
                     guard let root = roots[bundleID] else {
-                        throw PatchPackageError.targetAppUnavailable(bundleID)
+                        throw targetAppError(bundleID: bundleID)
                     }
                     return root
                 },
@@ -29,7 +29,7 @@ enum DevicePatchService {
                 receipt: receipt,
                 containerResolver: { bundleID in
                     guard let root = roots[bundleID] else {
-                        throw PatchPackageError.targetAppUnavailable(bundleID)
+                        throw targetAppError(bundleID: bundleID)
                     }
                     return root
                 }
@@ -48,7 +48,7 @@ enum DevicePatchService {
                 allowChangedTargets: allowChangedTargets,
                 containerResolver: { bundleID in
                     guard let root = roots[bundleID] else {
-                        throw PatchPackageError.targetAppUnavailable(bundleID)
+                        throw targetAppError(bundleID: bundleID)
                     }
                     return root
                 }
@@ -76,7 +76,7 @@ enum DevicePatchService {
         return try withResolvedContainers(bundleIDs: bundleIDs) { roots in
             let resolver: (String) throws -> URL = { bundleID in
                 guard let root = roots[bundleID] else {
-                    throw PatchPackageError.targetAppUnavailable(bundleID)
+                    throw targetAppError(bundleID: bundleID)
                 }
                 return root
             }
@@ -107,7 +107,7 @@ enum DevicePatchService {
                 fallbackProject: project,
                 containerResolver: { bundleID in
                     guard let root = roots[bundleID] else {
-                        throw PatchPackageError.targetAppUnavailable(bundleID)
+                        throw targetAppError(bundleID: bundleID)
                     }
                     return root
                 }
@@ -130,6 +130,22 @@ enum DevicePatchService {
 
     private static func orderedBundleIdentifiers(in project: PatchProject) -> [String] {
         project.allBundleIdentifiers
+    }
+
+    /// Keep the historic "not installed" error for the kernel/bad_query/
+    /// worse_query routes. On hotd0g that message hid the real failure: the
+    /// app was installed, but the sandbox token, carrier or metadata read was
+    /// missing. Include the stage and the bridge state so the next test run
+    /// tells us exactly where to look.
+    private static func targetAppError(bundleID: String) -> PatchPackageError {
+        guard SandboxAccess.backend == .hotd0g else {
+            return .targetAppUnavailable(bundleID)
+        }
+        let stage = ContainerStore.resolutionFailureSummary(for: bundleID)
+            ?? "contenedor no localizado"
+        let detail = "\(bundleID) · \(stage) · \(SandboxAccess.hotd0gDiagnosticSummary())"
+        log("patch: target unavailable \(detail)")
+        return .targetAppUnavailableWithReason(detail)
     }
 
     private static let containerPathLock = NSLock()
@@ -168,7 +184,7 @@ enum DevicePatchService {
 
         for bundleID in bundleIDs {
             guard let path = cachedContainerPath(for: bundleID) else {
-                throw PatchPackageError.targetAppUnavailable(bundleID)
+                throw targetAppError(bundleID: bundleID)
             }
             // Reuse the extension handle across operations. On bad_query a
             // fresh grant is an XPC round trip; releasing it after each apply

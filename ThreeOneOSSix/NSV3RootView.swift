@@ -1917,9 +1917,11 @@ private struct NSV3Version: Identifiable {
 
 struct NSV3CompatibilityView: View {
     let accent: Color
+    @Environment(\.appLanguage) private var language
     @AppStorage("nsv3.animations") private var animations = true
     @State private var appeared = false
     @State private var pulse = false
+    @State private var showSandboxDiagnostics = false
 
     private let versions: [NSV3Version] = [
         NSV3Version(id: "iOS 17.0 – 18.7.1", detail: "Kernel · A10 no permitido en iOS 17", method: "kernel"),
@@ -1981,6 +1983,19 @@ struct NSV3CompatibilityView: View {
         .onAppear {
             appeared = true
             if animations { pulse = true }
+        }
+        .sheet(isPresented: $showSandboxDiagnostics) {
+            NavigationStack {
+                SandboxDiagnosticsView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(language.text("common.close")) {
+                                showSandboxDiagnostics = false
+                            }
+                        }
+                    }
+            }
+            .environment(\.appLanguage, language)
         }
     }
 
@@ -2141,21 +2156,33 @@ struct NSV3CompatibilityView: View {
     }
 
     private var warningBox: some View {
-        Text("No compatible: iOS 15–16, iOS 18.7.11+, iOS 27.3 beta 2+ o builds no verificadas. En iOS 18.7.2–18.7.10, hotd0g permite aplicar parches en contenedores de apps; MobileGestalt y Supervised Mode necesitan kernel. Sin jailbreak. App Group obligatorio solo para worse_query.")
-            .font(.system(size: 9.5))
-            .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.84).opacity(0.78))
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                    .fill(NSV3Theme.warm.opacity(0.10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 17, style: .continuous)
-                            .strokeBorder(NSV3Theme.warm.opacity(0.30), lineWidth: 1)
-                    )
-            )
+        VStack(alignment: .leading, spacing: 8) {
+            Text("No compatible: iOS 15–16, iOS 18.7.11+, iOS 27.3 beta 2+ o builds no verificadas. En iOS 18.7.2–18.7.10, hotd0g permite aplicar parches en contenedores de apps; MobileGestalt y Supervised Mode necesitan kernel. Sin jailbreak. App Group obligatorio solo para worse_query.")
+                .font(.system(size: 9.5))
+                .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.84).opacity(0.78))
+                .fixedSize(horizontal: false, vertical: true)
+            if SandboxAccess.backend == .hotd0g {
+                Button {
+                    showSandboxDiagnostics = true
+                } label: {
+                    Label("Diagnóstico hotd0g: probar acceso o elegir carrier", systemImage: "stethoscope")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(red: 0.42, green: 0.76, blue: 0.96))
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .fill(NSV3Theme.warm.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .strokeBorder(NSV3Theme.warm.opacity(0.30), lineWidth: 1)
+                )
+        )
     }
 }
 
@@ -3996,14 +4023,14 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.40"
-    static let build = 40
+    static let version = "3.41"
+    static let build = 41
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
+        "hotd0g: añade carrier local automático en Documentos, selector de carpeta en «En mi iPhone» y diagnóstico real dentro de la app.",
         "Corrige «la app no está instalada o no se puede abrir» en iOS 18.7.2–18.7.10: la detección de contenedores de hotd0g concede permiso antes de listar y leer las carpetas de las apps.",
         "iOS 18.7.2–18.7.10: hotd0g permite aplicar y restaurar parches en las carpetas de Free Fire.",
         "Aimbot + Holo armas + Holo personaje se pueden activar a la vez; nunca dos del mismo tipo.",
-        "Holo armas y Holo personaje verde para Free Fire Normal se descargan desde Zyron.",
         "Se mantiene kernel en iOS 17–18.7.1, bad_query en 26.0–26.6.1 y worse_query en 26.6.2–27.2.",
         "En iOS 18.7.10 hotd0g cubre los contenedores de las apps; MobileGestalt y Supervised Mode no están disponibles sin kernel."
     ]

@@ -65,6 +65,16 @@ if ! sed -n '/static func resolveAppContainerPathByMetadataScan/,/^    }/p' "$SR
 fi
 grep -q 'grantCached(path: cached)' "$SRC/helpers/DevicePatchService.swift" \
   || fail "cached container path is validated without a grant (hotd0g regression)"
+grep -q 'prepareHotd0gCarrier' "$SRC/helpers/SandboxAccess.swift" \
+  || fail "hotd0g local carrier setup missing"
+grep -q 'wq_hotdog_set_carrier_url' "$SRC/helpers/SandboxAccess.swift" \
+  || fail "hotd0g carrier picker support missing"
+grep -q 'nsv3_hotdog_log' "$SRC/helpers/SandboxAccess.swift" \
+  || fail "hotd0g bridge logs no longer reach the in-app Log"
+grep -q 'nsv3_hotdog_log' "$SRC/exploit/WQHotdogSupport.h" \
+  || fail "WQHotdog log shim lost the in-app callback"
+grep -q 'targetAppUnavailableWithReason' "$SRC/helpers/DevicePatchService.swift" \
+  || fail "hotd0g resolution error lost its stage detail"
 
 # T-007: retry wired into all three write services (FileReplace/MobileGestalt
 # go through withGrant; FileManagerService uses the GrantRetry classification

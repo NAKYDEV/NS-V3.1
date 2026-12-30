@@ -24,6 +24,16 @@ enum SandboxBackend: String {
     }
 }
 
+/// C entry point used by WQHotdog's `wq_log` shim. Keeping the bridge's
+/// messages in the in-app Log tab is essential on iOS 18: the carrier and
+/// VoiceShortcuts failures otherwise only appear in the device console.
+@_cdecl("nsv3_hotdog_log")
+func nsv3_hotdog_log(_ message: UnsafePointer<CChar>) {
+    let text = String(cString: message)
+        .replacingOccurrences(of: "WQ Files", with: "NS V3")
+    log(text)
+}
+
 /// One place for every sandbox grant. Callers keep treating the return value as
 /// an opaque `Int64` handle, so the rest of the app did not need to change.
 enum SandboxAccess {
@@ -131,6 +141,7 @@ enum SandboxAccess {
             // This also bootstraps hotd0g's XPC connection and, on iOS 18,
             // its FileProvider carrier. Patch operations never run against an
             // unverified handle.
+            _ = prepareHotd0gCarrier()
             let handle = grant(path: ContainerStore.appDataRoot, writable: true)
             if handle >= 0 {
                 release(handle)
@@ -175,6 +186,9 @@ enum SandboxAccess {
     /// not re-run per refresh. `invalidateWorseQueryCache()` clears this so a
     /// retry never trusts a stale probe result.
     static func probeCached() -> Bool {
+        if backend == .hotd0g {
+            _ = prepareHotd0gCarrier()
+        }
         probeCacheLock.lock()
         if let cached = probeCache, Date().timeIntervalSince(cached.at) < probeCacheTTL {
             probeCacheLock.unlock()
@@ -192,9 +206,7 @@ enum SandboxAccess {
     /// Drops the 30s probe result. Must run after a repair, otherwise probe
     /// keeps reporting the pre-repair failure and every caller stays blocked.
     static func invalidateProbeCache() {
-        probeCacheLock.lock()
-        probeCache = nil
-        probeCacheLock.unlock()
+        clearProbeCacheOnly()
         switch backend {
         case .worseQuery:
             worse_query_invalidate_caches()
@@ -203,6 +215,12 @@ enum SandboxAccess {
         default:
             break
         }
+    }
+
+    private static func clearProbeCacheOnly() {
+        probeCacheLock.lock()
+        probeCache = nil
+        probeCacheLock.unlock()
     }
 
     private static let repairLock = NSLock()
@@ -248,7 +266,13 @@ enum SandboxAccess {
                 handle = writable ? worse_query_grant_ex(&pathC, 1) : worse_query_grant(&pathC)
             }
         case .hotd0g:
+            _ = prepareHotd0gCarrier()
             handle = wq_hotdog_token(clean)
+            if handle >= 0 {
+                hotd0gCarrierLock.lock()
+                hotd0gCarrierConfirmed = true
+                hotd0gCarrierLock.unlock()
+            }
         case .unsupported:
             handle = -1
         }
@@ -273,6 +297,131 @@ enum SandboxAccess {
             _ = releaseSandboxExtension(handle)
         }
         wq_hotdog_reset()
+        hotd0gCarrierLock.lock()
+        hotd0gCarrierConfirmed = false
+        lastHotd0gCarrierAttempt = .distantPast
+        hotd0gCarrierLock.unlock()
+    }
+
+    private static let hotd0gCarrierLock = NSLock()
+    private static var hotd0gCarrierConfirmed = false
+    private static var lastHotd0gCarrierAttempt: Date = .distantPast
+    private static let hotd0gCarrierRetryInterval: TimeInterval = 60
+
+    /// On iOS 18 hotd0g needs a FileProvider carrier. The app's own shared
+    /// Documents folder is exposed through LocalStorage; a small file in it
+    /// makes a real carrier bookmark even when iCloud Drive is off. A carrier
+    /// already present in UserDefaults (picked folder or automatic source)
+    /// always wins because wq_hotdog_has_carrier() checks it first.
+    @discardableResult
+    static func prepareHotd0gCarrier(force: Bool = false) -> Bool {
+        guard backend == .hotd0g else { return false }
+        hotd0gCarrierLock.lock()
+        defer { hotd0gCarrierLock.unlock() }
+        if hotd0gCarrierConfirmed { return true }
+        if wq_hotdog_has_carrier() {
+            hotd0gCarrierConfirmed = true
+            return true
+        }
+        if !force,
+           Date().timeIntervalSince(lastHotd0gCarrierAttempt) < hotd0gCarrierRetryInterval {
+            return false
+        }
+        lastHotd0gCarrierAttempt = Date()
+        guard let documents = FileManager.default.urls(
+            for: .documentDirectory,
+            in: .userDomainMask
+        ).first else {
+            log("sandbox: hotd0g no pudo localizar Documents para el carrier")
+            return false
+        }
+        let carrier = documents.appendingPathComponent(".carrier")
+        if !FileManager.default.fileExists(atPath: carrier.path) {
+            do {
+                try Data("NSV3 hotd0g carrier".utf8).write(to: carrier, options: .atomic)
+            } catch {
+                log("sandbox: hotd0g no pudo crear el carrier local: \(error.localizedDescription)")
+                return false
+            }
+        }
+        // Start from a clean connection/carrier-search state. A saved picker
+        // carrier lives in UserDefaults and survives this reset.
+        wq_hotdog_reset()
+        let ok = wq_hotdog_set_carrier_url(carrier)
+        if ok {
+            hotd0gCarrierConfirmed = true
+            clearProbeCacheOnly()
+            log("sandbox: hotd0g local carrier ready en Documents/.carrier")
+            return true
+        }
+        log("sandbox: hotd0g local carrier rechazado — \(hotd0gDiagnosticSummary())")
+        return false
+    }
+
+    private static var hotd0gIdentityProblem: String? {
+        guard backend == .hotd0g,
+              let pointer = nsv3_hotdog_identity_problem() else {
+            return nil
+        }
+        return String(cString: pointer)
+            .replacingOccurrences(of: "WQ Files", with: "NS V3")
+    }
+
+    /// One line for the Log tab, the compatibility sheet and the patch
+    /// error. Status comes from the bridge, carrier is the actual validated
+    /// state and the signature flags explain a refused VoiceShortcuts XPC.
+    static func hotd0gDiagnosticSummary() -> String {
+        guard backend == .hotd0g else { return backend.displayName }
+        var parts = [wq_hotdog_status().replacingOccurrences(of: "WQ Files", with: "NS V3")]
+        parts.append(wq_hotdog_has_carrier() ? "carrier listo" : "carrier ausente")
+        parts.append(wq_hotdog_entitled() ? "firma Siri/dev presente" : "firma sin Siri/dev")
+        if let problem = hotd0gIdentityProblem {
+            parts.append("firma: \(problem)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Real hotd0g test from the diagnostics screen: forget rejected-path and
+    /// probe caches, make sure a carrier exists, then grant and list the app
+    /// data root. Runs off the main thread.
+    static func runHotd0gCheck() -> (ok: Bool, message: String) {
+        guard backend == .hotd0g else {
+            return (false, "hotd0g no es el backend activo (\(backend.displayName))")
+        }
+        invalidateWorseQueryCache()
+        _ = prepareHotd0gCarrier(force: true)
+        let path = ContainerStore.appDataRoot
+        let handle = wq_hotdog_token(path)
+        guard handle >= 0 else {
+            let message = "No se pudo abrir la raíz de apps (token \(handle)). \(hotd0gDiagnosticSummary())"
+            log("sandbox: hotd0g check FAILED — \(message)")
+            return (false, message)
+        }
+        let entries = wq_hotdog_list_dir(path) ?? []
+        _ = releaseSandboxExtension(handle)
+        let ok = !entries.isEmpty
+        let message = ok
+            ? "hotd0g puede listar \(entries.count) contenedores de apps."
+            : "hotd0g dio permiso a la raíz pero no devolvió contenedores. \(hotd0gDiagnosticSummary())"
+        log("sandbox: hotd0g check \(ok ? "OK" : "FAILED") — \(message)")
+        return (ok, message)
+    }
+
+    /// Save a folder the user picked under "On My iPhone" as the FileProvider
+    /// carrier. The bridge only keeps the bookmark; the folder is not read.
+    static func setHotd0gCarrier(url: URL) -> (ok: Bool, message: String) {
+        guard backend == .hotd0g else {
+            return (false, "hotd0g no es el backend activo")
+        }
+        guard wq_hotdog_set_carrier_url(url) else {
+            let message = "La carpeta elegida no tiene un identificador FileProvider utilizable. \(hotd0gDiagnosticSummary())"
+            log("sandbox: \(message)")
+            return (false, message)
+        }
+        dropHotd0gGrants()
+        clearProbeCacheOnly()
+        log("sandbox: hotd0g carrier elegido: \(url.lastPathComponent)")
+        return (true, "Carpeta carrier guardada. Ahora pulsa «Probar acceso a contenedores».")
     }
 
     /// Reuses a sandbox extension for the lifetime of the process. On iOS 26

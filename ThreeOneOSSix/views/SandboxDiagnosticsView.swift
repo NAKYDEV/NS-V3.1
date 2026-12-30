@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings-page diagnostics surface for the sandbox grant chain (spec
 /// 02-00-ios27-grant-hardening, F-01/D-06): real-time probe, the recent
@@ -13,6 +14,10 @@ struct SandboxDiagnosticsView: View {
     @State private var clearTick = 0
     @State private var resetRunning = false
     @State private var resetSummary: String?
+    @State private var hotd0gStatus = ""
+    @State private var hotd0gSummary: String?
+    @State private var hotd0gRunning = false
+    @State private var showCarrierPicker = false
 
     var body: some View {
         List {
@@ -36,6 +41,10 @@ struct SandboxDiagnosticsView: View {
                     }
                 }
                 .disabled(probeRunning)
+            }
+
+            if SandboxAccess.backend == .hotd0g {
+                hotd0gSection
             }
 
             Section {
@@ -105,6 +114,58 @@ struct SandboxDiagnosticsView: View {
         .navigationTitle(language.text("sandbox.diag.title"))
         .navigationBarTitleDisplayMode(.inline)
         .id(clearTick)
+        .onAppear {
+            refreshHotd0gStatus()
+        }
+        .fileImporter(
+            isPresented: $showCarrierPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            handleCarrierPicker(result)
+        }
+    }
+
+    private var hotd0gSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Estado real")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(hotd0gStatus.isEmpty ? SandboxAccess.hotd0gDiagnosticSummary() : hotd0gStatus)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+            Button {
+                runHotd0gCheck()
+            } label: {
+                if hotd0gRunning {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Probando hotd0g…")
+                    }
+                } else {
+                    Label("Probar acceso a contenedores", systemImage: "externaldrive.badge.checkmark")
+                }
+            }
+            .disabled(hotd0gRunning)
+            Button {
+                showCarrierPicker = true
+            } label: {
+                Label("Elegir carpeta carrier (En mi iPhone)…", systemImage: "folder.badge.plus")
+            }
+            .disabled(hotd0gRunning)
+            if let hotd0gSummary {
+                Text(hotd0gSummary)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("hotd0g · iOS 18.7.2–18.7.10")
+        } footer: {
+            Text("hotd0g necesita un carrier de FileProvider en iOS 18. Si el automático falla, elige una carpeta en «En mi iPhone». La prueba muestra el motivo real cuando no hay acceso; el permiso de Fotos no sustituye este paso.")
+        }
     }
 
     private func runProbe() {
@@ -136,6 +197,46 @@ struct SandboxDiagnosticsView: View {
                 resetRunning = false
                 clearTick += 1
             }
+        }
+    }
+
+    private func refreshHotd0gStatus() {
+        guard SandboxAccess.backend == .hotd0g else { return }
+        hotd0gStatus = SandboxAccess.hotd0gDiagnosticSummary()
+    }
+
+    private func runHotd0gCheck() {
+        hotd0gRunning = true
+        hotd0gSummary = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = SandboxAccess.runHotd0gCheck()
+            let status = SandboxAccess.hotd0gDiagnosticSummary()
+            DispatchQueue.main.async {
+                hotd0gSummary = result.message
+                hotd0gStatus = status
+                probeResult = result.ok
+                hotd0gRunning = false
+                clearTick += 1
+            }
+        }
+    }
+
+    private func handleCarrierPicker(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            hotd0gSummary = "Guardando carrier…"
+            DispatchQueue.global(qos: .userInitiated).async {
+                let saved = SandboxAccess.setHotd0gCarrier(url: url)
+                let status = SandboxAccess.hotd0gDiagnosticSummary()
+                DispatchQueue.main.async {
+                    hotd0gSummary = saved.message
+                    hotd0gStatus = status
+                    clearTick += 1
+                }
+            }
+        case .failure(let error):
+            hotd0gSummary = "No se pudo elegir la carpeta: \(error.localizedDescription)"
         }
     }
 

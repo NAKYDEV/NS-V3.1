@@ -75,6 +75,28 @@ enum ContainerStore {
             return false
         }
     }
+    private static let resolutionFailureLock = NSLock()
+    private static var resolutionFailures: [String: String] = [:]
+
+    private static func recordResolutionFailure(_ bundleID: String, _ stage: String) {
+        resolutionFailureLock.lock()
+        resolutionFailures[bundleID] = stage
+        resolutionFailureLock.unlock()
+    }
+
+    private static func clearResolutionFailure(_ bundleID: String) {
+        resolutionFailureLock.lock()
+        resolutionFailures.removeValue(forKey: bundleID)
+        resolutionFailureLock.unlock()
+    }
+
+    /// Last failed stage recorded while resolving this bundle, for the
+    /// hotd0g error alert and the Log tab.
+    static func resolutionFailureSummary(for bundleID: String) -> String? {
+        resolutionFailureLock.lock()
+        defer { resolutionFailureLock.unlock() }
+        return resolutionFailures[bundleID]
+    }
     private static let applicationBundleRoots: [(path: String, nested: Bool)] = [
         ("/var/containers/Bundle/Application", true),
         ("/Applications", false),
@@ -97,8 +119,10 @@ enum ContainerStore {
 
     static func resolveAppContainerPath(bundleID: String) -> String? {
         guard (try? PatchPathValidator.canonicalBundleIdentifier(bundleID)) == bundleID else {
+            recordResolutionFailure(bundleID, "bundle id inválido")
             return nil
         }
+        clearResolutionFailure(bundleID)
         // Fast, targeted per-app LaunchServices query. The newer worse_query
         // builds (5013 3.2.14+) try this before scanning the full lsd store;
         // on iOS 27.0 the bulk store can lose the pairing while the proxy
@@ -153,6 +177,9 @@ enum ContainerStore {
             log("patch: filesystem metadata scan resolved \(bundleID)")
             return scanned
         }
+        let stage = resolutionFailureSummary(for: bundleID)
+            ?? "las consultas rápidas no devolvieron contenedor"
+        log("patch: resolve failed \(bundleID) — \(stage) — \(SandboxAccess.hotd0gDiagnosticSummary())")
         return nil
     }
 
@@ -161,6 +188,7 @@ enum ContainerStore {
         // (including hotd0g on 18.7.2–18.7.10) must be able to grant access
         // before the container root can be listed.
         if KernelExploit.requiresSandboxEscape, !KernelExploit.hasSandboxAccess() {
+            recordResolutionFailure(bundleID, "acceso sandbox no activo")
             log("patch: metadata scan skipped — sandbox access not active")
             return nil
         }
@@ -168,9 +196,12 @@ enum ContainerStore {
         // Granting here matches the Files/Cleaner discovery path.
         let dirs = enumerateDirectoriesWithTraversalGrant(path: appDataRoot)
         guard !dirs.isEmpty else {
+            recordResolutionFailure(bundleID, "la raíz de datos de apps no devolvió contenedores")
             log("patch: metadata scan unavailable — no containers enumerated")
             return nil
         }
+        var granted = 0
+        var readable = 0
         for dir in dirs {
             guard UUID(uuidString: (dir as NSString).lastPathComponent) != nil else { continue }
             // The metadata plist lives inside the container, so grant the
@@ -178,11 +209,18 @@ enum ContainerStore {
             let handle = grantContainerAccess(dir)
             let metadata = readContainerMetadata(containerPath: dir)
             if handle >= 0 { SandboxAccess.release(handle) }
+            if handle >= 0 { granted += 1 }
+            if metadata != nil { readable += 1 }
             guard let metadata, metadata.bundleID == bundleID else { continue }
             let canonical = ContainerDiscoveryMerger.canonicalPath(dir)
             guard isApplicationContainerPath(canonical) else { continue }
+            clearResolutionFailure(bundleID)
             return canonical
         }
+        recordResolutionFailure(
+            bundleID,
+            "metadata no encontrada (grants \(granted)/\(dirs.count), metadata legible \(readable)/\(dirs.count))"
+        )
         return nil
     }
 

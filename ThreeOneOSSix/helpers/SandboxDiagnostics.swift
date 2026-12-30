@@ -89,6 +89,9 @@ enum SandboxDiagnostics {
         lines.append("App: \(AppInfo.appVersion) — Generated: \(Date())")
         lines.append("Backend: \(SandboxAccess.backend.displayName)")
         lines.append("App Group: \(SandboxAccess.appGroup ?? "(none)")")
+        if SandboxAccess.backend == .hotd0g {
+            lines.append("hotd0g: \(SandboxAccess.hotd0gDiagnosticSummary())")
+        }
         if let probeResult {
             lines.append("Probe: \(probeResult ? "ok" : "FAILED")")
         } else {
