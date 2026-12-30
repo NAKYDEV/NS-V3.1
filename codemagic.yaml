@@ -21,7 +21,7 @@ workflows:
           fi
           echo "Source version lines:"
           grep -n 'static let version =' ThreeOneOSSix/NSV3RootView.swift | head -1
-          grep -q 'static let version = "3.42"' ThreeOneOSSix/NSV3RootView.swift
+          grep -q 'static let version = "3.43"' ThreeOneOSSix/NSV3RootView.swift
       - name: Show Xcode and scheme
         script: |
           xcodebuild -version
@@ -75,7 +75,7 @@ workflows:
           fi
           echo "Source version lines:"
           grep -n 'static let version =' ThreeOneOSSix/NSV3RootView.swift | head -1
-          grep -q 'static let version = "3.42"' ThreeOneOSSix/NSV3RootView.swift
+          grep -q 'static let version = "3.43"' ThreeOneOSSix/NSV3RootView.swift
       - name: Apply MODKS bundle identifier
         script: |
           set -euo pipefail
