@@ -68,7 +68,12 @@ enum ContainerStore {
     static let appDataRoot = "/var/mobile/Containers/Data/Application"
     static let systemDataRoot = "/var/mobile/Containers/Data/System"
     private static var requiresSandboxGrant: Bool {
-        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+        switch SandboxAccess.backend {
+        case .badQuery, .worseQuery, .hotd0g:
+            return true
+        case .kernel, .unsupported:
+            return false
+        }
     }
     private static let applicationBundleRoots: [(path: String, nested: Bool)] = [
         ("/var/containers/Bundle/Application", true),
@@ -152,20 +157,28 @@ enum ContainerStore {
     }
 
     static func resolveAppContainerPathByMetadataScan(bundleID: String) -> String? {
-        // iOS < 26: kernel R/W is enough, no need to require full sandbox escape
+        // Kernel R/W is enough on iOS 17/18.0–18.7.1; the sandbox backends
+        // (including hotd0g on 18.7.2–18.7.10) must be able to grant access
+        // before the container root can be listed.
         if KernelExploit.requiresSandboxEscape, !KernelExploit.hasSandboxAccess() {
             log("patch: metadata scan skipped — sandbox access not active")
             return nil
         }
-        let dirs = enumerateDirectories(path: appDataRoot)
+        // The inode fallback cannot read the root without a grant on hotd0g.
+        // Granting here matches the Files/Cleaner discovery path.
+        let dirs = enumerateDirectoriesWithTraversalGrant(path: appDataRoot)
         guard !dirs.isEmpty else {
             log("patch: metadata scan unavailable — no containers enumerated")
             return nil
         }
         for dir in dirs {
             guard UUID(uuidString: (dir as NSString).lastPathComponent) != nil else { continue }
-            guard let metadata = readContainerMetadata(containerPath: dir),
-                  metadata.bundleID == bundleID else { continue }
+            // The metadata plist lives inside the container, so grant the
+            // container itself before reading it on the sandbox backends.
+            let handle = grantContainerAccess(dir)
+            let metadata = readContainerMetadata(containerPath: dir)
+            if handle >= 0 { SandboxAccess.release(handle) }
+            guard let metadata, metadata.bundleID == bundleID else { continue }
             let canonical = ContainerDiscoveryMerger.canonicalPath(dir)
             guard isApplicationContainerPath(canonical) else { continue }
             return canonical
@@ -852,7 +865,10 @@ enum ContainerStore {
             // Attempt the raw metadata read even without a traversal grant:
             // it succeeds when the sandbox escape is active, which is the
             // only path left when MCM/bad_query grants are denied.
-            guard readContainerMetadata(containerPath: directory)?.bundleID == "com.apple.lsd" else {
+            let metadataHandle = grantContainerAccess(directory)
+            let metadata = readContainerMetadata(containerPath: directory)
+            if metadataHandle >= 0 { SandboxAccess.release(metadataHandle) }
+            guard metadata?.bundleID == "com.apple.lsd" else {
                 continue
             }
             addCachePath((directory as NSString).appendingPathComponent("Library/Caches"))
@@ -1144,6 +1160,12 @@ enum ContainerStore {
     ) -> InstalledApp? {
         guard UUID(uuidString: fallback.bundleID) != nil else { return fallback }
 
+        // One grant covers the metadata plist and the Library reads below.
+        let handle = grantContainerAccess(fallback.containerPath)
+        defer {
+            if handle >= 0 { SandboxAccess.release(handle) }
+        }
+
         // LaunchServices is the strongest source on iOS 27.2+: it pairs the
         // container path with its bundle id directly, without MCM, the
         // identifier xattr, or the root-owned metadata plist.
@@ -1201,11 +1223,6 @@ enum ContainerStore {
                     icon: info["icon"] as? UIImage
                 )
             }
-        }
-
-        let handle = grantContainerAccess(fallback.containerPath)
-        defer {
-            if handle >= 0 { SandboxAccess.release(handle) }
         }
 
         let libraryPath = (fallback.containerPath as NSString).appendingPathComponent("Library")

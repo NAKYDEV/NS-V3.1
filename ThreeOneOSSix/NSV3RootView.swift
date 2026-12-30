@@ -3996,16 +3996,16 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.39"
-    static let build = 39
+    static let version = "3.40"
+    static let build = 40
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
+        "Corrige «la app no está instalada o no se puede abrir» en iOS 18.7.2–18.7.10: la detección de contenedores de hotd0g concede permiso antes de listar y leer las carpetas de las apps.",
         "iOS 18.7.2–18.7.10: hotd0g permite aplicar y restaurar parches en las carpetas de Free Fire.",
         "Aimbot + Holo armas + Holo personaje se pueden activar a la vez; nunca dos del mismo tipo.",
         "Holo armas y Holo personaje verde para Free Fire Normal se descargan desde Zyron.",
         "Se mantiene kernel en iOS 17–18.7.1, bad_query en 26.0–26.6.1 y worse_query en 26.6.2–27.2.",
-        "En iOS 18.7.10 hotd0g cubre los contenedores de las apps; MobileGestalt y Supervised Mode no están disponibles sin kernel.",
-        "Se mantienen el recibo de transacción, la restauración y Forzar eliminación de NS V3."
+        "En iOS 18.7.10 hotd0g cubre los contenedores de las apps; MobileGestalt y Supervised Mode no están disponibles sin kernel."
     ]
 }
 

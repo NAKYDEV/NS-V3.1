@@ -44,6 +44,28 @@ if grep -q 'return SandboxAccess.hasAppGroup' "$SRC/helpers/KernelExploit.swift"
   fail "hasSandboxAccess fell back to the bare entitlement check (T-006 regression)"
 fi
 
+# hotd0g (iOS 18.7.2–18.7.10) uses path-scoped sandbox extensions just like
+# bad_query/worse_query. Container discovery must not assume "no grants are
+# needed" from an iOS 18 major version: that made resolution fail while the
+# app still showed Compatible, and every patch reported the target app as not
+# installed. The backend table must grant, and the metadata fallback must
+# grant both the app-data root and each container before reading its plist.
+if grep -q 'ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26' "$SRC/helpers/ContainerStore.swift"; then
+  fail "ContainerStore decides grants from the OS major version (hotd0g needs them on iOS 18)"
+fi
+grep -q 'case .badQuery, .worseQuery, .hotd0g:' "$SRC/helpers/ContainerStore.swift" \
+  || fail "ContainerStore grant table lost hotd0g"
+if ! sed -n '/static func resolveAppContainerPathByMetadataScan/,/^    }/p' "$SRC/helpers/ContainerStore.swift" \
+  | grep -q 'enumerateDirectoriesWithTraversalGrant'; then
+  fail "metadata scan no longer grants the app-data root (hotd0g regression)"
+fi
+if ! sed -n '/static func resolveAppContainerPathByMetadataScan/,/^    }/p' "$SRC/helpers/ContainerStore.swift" \
+  | grep -q 'grantContainerAccess(dir)'; then
+  fail "metadata scan no longer grants a container before reading its metadata"
+fi
+grep -q 'grantCached(path: cached)' "$SRC/helpers/DevicePatchService.swift" \
+  || fail "cached container path is validated without a grant (hotd0g regression)"
+
 # T-007: retry wired into all three write services (FileReplace/MobileGestalt
 # go through withGrant; FileManagerService uses the GrantRetry classification
 # directly because transferItem does not own its grant).

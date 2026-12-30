@@ -142,9 +142,15 @@ enum DevicePatchService {
         containerPathLock.lock()
         let cached = containerPaths[bundleID]
         containerPathLock.unlock()
-        if let cached, ContainerStore.isApplicationContainerPath(cached),
-           FileManager.default.fileExists(atPath: cached) {
-            return cached
+        if let cached, ContainerStore.isApplicationContainerPath(cached) {
+            // On hotd0g (iOS 18.7.2–18.7.10) and the iOS 26 backends the
+            // data container is unreadable without a grant. Validate the
+            // cached path only after re-acquiring it, otherwise every apply
+            // after the first looks like an uninstalled app.
+            _ = SandboxAccess.grantCached(path: cached)
+            if FileManager.default.fileExists(atPath: cached) {
+                return cached
+            }
         }
         guard let path = ContainerStore.resolveAppContainerPath(bundleID: bundleID),
               ContainerStore.isApplicationContainerPath(path) else { return nil }
