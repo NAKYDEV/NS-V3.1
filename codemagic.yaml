@@ -141,8 +141,8 @@ workflows:
     artifacts:
       - NSV3-*-unsigned.ipa
 
-  nsv3-modks-unsigned:
-    name: NS V3 MODKS unsigned IPA
+  nsv3-texter-unsigned:
+    name: NS V3 TEXTER unsigned IPA
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
@@ -150,7 +150,7 @@ workflows:
       vars:
         XCODE_PROJECT: ThreeOneOSSix.xcodeproj
         APP_SCHEME: "3106"
-        VARIANT_BUNDLE_ID: com.modks.t7lq
+        VARIANT_BUNDLE_ID: com.mqdks.t7lq
     scripts:
       - name: Import NS V3 source package
         script: |
@@ -165,13 +165,13 @@ workflows:
           echo "Source version lines:"
           grep -n 'static let version =' ThreeOneOSSix/NSV3RootView.swift | head -1
           grep -q 'static let version = "3.44"' ThreeOneOSSix/NSV3RootView.swift
-      - name: Apply MODKS bundle identifier
+      - name: Apply TEXTER bundle identifier
         script: |
           set -euo pipefail
           /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${VARIANT_BUNDLE_ID}" ThreeOneOSSix/Info.plist
           python3 - <<'PY'
           from pathlib import Path
-          target = "com.modks.t7lq"
+          target = "com.mqdks.t7lq"
           project = Path("ThreeOneOSSix.xcodeproj/project.pbxproj")
           text = project.read_text()
           old = "PRODUCT_BUNDLE_IDENTIFIER = com.qingtang.3106;"
@@ -193,13 +193,13 @@ workflows:
                       1,
                   )
                   path.write_text(source)
-          print("MODKS bundle identifier applied")
+          print("TEXTER bundle identifier applied")
           PY
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ThreeOneOSSix/Info.plist
           grep -n 'PRODUCT_BUNDLE_IDENTIFIER' ThreeOneOSSix.xcodeproj/project.pbxproj
-          grep -q 'PRODUCT_BUNDLE_IDENTIFIER = com.modks.t7lq;' ThreeOneOSSix.xcodeproj/project.pbxproj
-          grep -q 'com.modks.t7lq' ThreeOneOSSix/helpers/CleanerSafetyPolicy.swift
-          grep -q 'com.modks.t7lq' ThreeOneOSSix/helpers/AppSaveBackupService.swift
+          grep -q 'PRODUCT_BUNDLE_IDENTIFIER = com.mqdks.t7lq;' ThreeOneOSSix.xcodeproj/project.pbxproj
+          grep -q 'com.mqdks.t7lq' ThreeOneOSSix/helpers/CleanerSafetyPolicy.swift
+          grep -q 'com.mqdks.t7lq' ThreeOneOSSix/helpers/AppSaveBackupService.swift
       - name: Show Xcode and scheme
         script: |
           xcodebuild -version
