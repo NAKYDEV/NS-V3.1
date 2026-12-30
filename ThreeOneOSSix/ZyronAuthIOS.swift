@@ -56,6 +56,7 @@ public final class ZyronAuthIOS: NSObject, CLLocationManagerDelegate {
     private let rsaPublicKeyPem: String
     private let requireSignedResponses: Bool
     private let session: URLSession
+    private let downloadSession: URLSession
 
     public private(set) var sessionToken: String = ""
     public private(set) var lastExactIp: String = ""
@@ -77,9 +78,16 @@ public final class ZyronAuthIOS: NSObject, CLLocationManagerDelegate {
         self.rsaPublicKeyPem = rsaPublicKeyPem
         self.requireSignedResponses = requireSignedResponses
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 20
-        cfg.timeoutIntervalForResource = 120
+        // Login, activation and telemetry are small JSON requests. Keep their
+        // total wait short so a dead Zyron endpoint cannot freeze the login
+        // for two minutes. Cloud Loader downloads use downloadSession below.
+        cfg.timeoutIntervalForRequest = 10
+        cfg.timeoutIntervalForResource = 30
         self.session = URLSession(configuration: cfg)
+        let downloadCfg = URLSessionConfiguration.ephemeral
+        downloadCfg.timeoutIntervalForRequest = 20
+        downloadCfg.timeoutIntervalForResource = 300
+        self.downloadSession = URLSession(configuration: downloadCfg)
         super.init()
     }
 
@@ -546,7 +554,7 @@ public final class ZyronAuthIOS: NSObject, CLLocationManagerDelegate {
         req.setValue(appKey, forHTTPHeaderField: "X-App-Key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (tempUrl, response) = try await session.download(for: req)
+        let (tempUrl, response) = try await downloadSession.download(for: req)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw URLError(.badServerResponse)
         }

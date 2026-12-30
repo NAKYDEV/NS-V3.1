@@ -77,6 +77,10 @@ grep -q 'targetAppUnavailableWithReason' "$SRC/helpers/DevicePatchService.swift"
   || fail "hotd0g resolution error lost its stage detail"
 grep -q 'hotd0gCarrierRetryInterval: TimeInterval = 30' "$SRC/helpers/SandboxAccess.swift" \
   || fail "hotd0g carrier retry cooldown is no longer 30 seconds"
+grep -q 'timeoutIntervalForResource = 30' "$SRC/ZyronAuthIOS.swift" \
+  || fail "Zyron login timeout is no longer 30 seconds"
+grep -q 'timeoutIntervalForResource = 300' "$SRC/ZyronAuthIOS.swift" \
+  || fail "Cloud Loader download timeout was shortened together with login"
 
 # T-007: retry wired into all three write services (FileReplace/MobileGestalt
 # go through withGrant; FileManagerService uses the GrantRetry classification

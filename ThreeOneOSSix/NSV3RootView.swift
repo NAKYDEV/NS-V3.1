@@ -4023,10 +4023,11 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.42"
-    static let build = 42
+    static let version = "3.43"
+    static let build = 43
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
+        "Reduce el tiempo de espera del login y la activación de Zyron: 10 s por petición y 30 s total (antes 20 s y 120 s). Las descargas de parches mantienen un timeout largo.",
         "hotd0g: el reintento de carrier baja de 60 a 30 segundos para recuperar el acceso antes.",
         "hotd0g: añade carrier local automático en Documentos, selector de carpeta en «En mi iPhone» y diagnóstico real dentro de la app.",
         "Corrige «la app no está instalada o no se puede abrir» en iOS 18.7.2–18.7.10: la detección de contenedores de hotd0g concede permiso antes de listar y leer las carpetas de las apps.",
