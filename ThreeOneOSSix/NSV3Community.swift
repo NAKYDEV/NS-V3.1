@@ -578,6 +578,11 @@ final class NSV3CommunityModel: ObservableObject {
     private(set) var ownProfileID: String?
     private var ownProfile: NSV3CommunityRemoteProfile?
     private var isRefreshing = false
+    private var lastCacheSignature: String?
+
+    init() {
+        loadCachedBootstrap()
+    }
 
     func messages(for channel: NSV3CommunityChannel) -> [NSV3CommunityMessage] {
         messages.filter { $0.channel == channel }
@@ -608,7 +613,9 @@ final class NSV3CommunityModel: ObservableObject {
         }
         do {
             let response = try await NSV3CommunityAPI.bootstrap(session: session, displayName: displayName)
+            guard !isSending else { return }
             apply(response)
+            saveCachedBootstrap(response)
             isConnected = true
             connectionError = nil
         } catch {
@@ -627,6 +634,19 @@ final class NSV3CommunityModel: ObservableObject {
             return
         }
         let channel = chatChannel
+        let temporaryID = UUID()
+        messages.append(
+            NSV3CommunityMessage(
+                id: temporaryID,
+                channel: channel,
+                memberID: "me",
+                time: NSV3CommunityText.s("Ahora", "Now"),
+                text: text
+            )
+        )
+        if chatChannel == channel {
+            chatDraft = ""
+        }
         isSending = true
         sendError = nil
         defer { isSending = false }
@@ -638,15 +658,18 @@ final class NSV3CommunityModel: ObservableObject {
                 clientNonce: UUID().uuidString.lowercased()
             )
             let mapped = mapMessage(response.message)
+            messages.removeAll { $0.id == temporaryID }
             if !messages.contains(where: { $0.id == mapped.id }) {
                 messages.append(mapped)
-            }
-            if chatChannel == channel, chatDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text {
-                chatDraft = ""
             }
             isConnected = true
             connectionError = nil
         } catch {
+            messages.removeAll { $0.id == temporaryID }
+            if chatChannel == channel,
+               chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                chatDraft = text
+            }
             sendError = friendlyMessage(error)
         }
     }
@@ -792,6 +815,56 @@ final class NSV3CommunityModel: ObservableObject {
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return NSV3CommunityText.s("Miembro desde ", "Member since ") + formatter.string(from: date)
+    }
+
+    private func cacheFileURL() -> URL? {
+        guard let base = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else { return nil }
+        let directory = base.appendingPathComponent("NSV3Community", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        return directory.appendingPathComponent("bootstrap-cache.json")
+    }
+
+    private func cacheSignature(for response: NSV3CommunityBootstrapResponse) -> String {
+        let lastMessage = response.messages.last
+        let lastProgress = response.progress.last
+        return [
+            response.profile.id,
+            response.profile.displayName,
+            String(response.profile.messagesCount),
+            String(response.profile.guidesCount),
+            String(response.messages.count),
+            lastMessage?.id ?? "",
+            String(response.progress.count),
+            lastProgress?.tutorialId ?? "",
+            String(response.profiles.count)
+        ].joined(separator: "|")
+    }
+
+    private func loadCachedBootstrap() {
+        guard let url = cacheFileURL(),
+              let data = try? Data(contentsOf: url),
+              let response = try? JSONDecoder().decode(
+                  NSV3CommunityBootstrapResponse.self,
+                  from: data
+              ) else { return }
+        apply(response)
+        lastCacheSignature = cacheSignature(for: response)
+    }
+
+    private func saveCachedBootstrap(_ response: NSV3CommunityBootstrapResponse) {
+        let signature = cacheSignature(for: response)
+        guard signature != lastCacheSignature,
+              let url = cacheFileURL(),
+              let data = try? JSONEncoder().encode(response) else { return }
+        if (try? data.write(to: url, options: .atomic)) != nil {
+            lastCacheSignature = signature
+        }
     }
 
     private func friendlyMessage(_ error: Error) -> String {
@@ -1206,9 +1279,9 @@ struct NSV3CommunityView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var auth: NSV3AuthSession
     @AppStorage("nsv3.profileName") private var profileName = ""
+    @ObservedObject var model: NSV3CommunityModel
     let accent: Color
     @Binding var section: NSV3CommunitySection
-    @StateObject private var model = NSV3CommunityModel()
     @State private var showMenu = false
 
     private var communityDisplayName: String {

@@ -1620,10 +1620,12 @@ struct NSV3RootView: View {
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
+    @AppStorage("nsv3.profileName") private var communityProfileName = ""
     @StateObject private var syncCenter = NSV3SyncCenter()
     @StateObject private var musicPlayer = NSV3MusicPlayer()
     @StateObject private var updateCenter = NSV3UpdateCenter()
     @StateObject private var notifications = NSV3NotificationPresenter()
+    @StateObject private var communityModel = NSV3CommunityModel()
     @State private var selectedTab: NSV3Tab = .home
     @State private var communitySection: NSV3CommunitySection = .chat
     @State private var selectedGame: Int?
@@ -1632,6 +1634,10 @@ struct NSV3RootView: View {
     @State private var autoUnlockAttempted = false
 
     private var accent: Color { NSV3Theme.accent(accentIndex, customHex: customAccentHex) }
+    private var communityDisplayName: String {
+        let value = communityProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String((value.isEmpty ? "YourName" : value).prefix(40))
+    }
     private var unlockFailed: Bool {
         if case .failed = appState.exploitStatus { return true }
         return false
@@ -1668,7 +1674,11 @@ struct NSV3RootView: View {
                             NSV3GameRequiredView(accent: accent) { showGamePicker = true }
                         }
                     case .community:
-                        NSV3CommunityView(accent: accent, section: $communitySection)
+                        NSV3CommunityView(
+                            model: communityModel,
+                            accent: accent,
+                            section: $communitySection
+                        )
                     case .compatibility:
                         NSV3CompatibilityView(accent: accent)
                     case .settings:
@@ -1737,6 +1747,13 @@ struct NSV3RootView: View {
                     }
                 }
             }
+        }
+        .task(id: auth.session?.token) {
+            await communityModel.refresh(
+                session: auth.session,
+                displayName: communityDisplayName,
+                initial: true
+            )
         }
         .task(id: auth.session?.token) {
             Task { @MainActor in await auth.sendTelemetryIfNeeded() }

@@ -7,7 +7,7 @@ struct NSV3CommunityAPIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-struct NSV3CommunityRemoteProfile: Decodable {
+struct NSV3CommunityRemoteProfile: Codable {
     let id: String
     let displayName: String
     let role: String
@@ -18,7 +18,7 @@ struct NSV3CommunityRemoteProfile: Decodable {
     let createdAt: String
 }
 
-struct NSV3CommunityRemoteChannel: Decodable {
+struct NSV3CommunityRemoteChannel: Codable {
     let id: String
     let titleEs: String
     let titleEn: String
@@ -28,7 +28,7 @@ struct NSV3CommunityRemoteChannel: Decodable {
     let sortOrder: Int
 }
 
-struct NSV3CommunityRemoteMessage: Decodable {
+struct NSV3CommunityRemoteMessage: Codable {
     let id: String
     let channelId: String
     let authorId: String?
@@ -38,12 +38,12 @@ struct NSV3CommunityRemoteMessage: Decodable {
     let clientNonce: String?
 }
 
-struct NSV3CommunityRemoteProgress: Decodable {
+struct NSV3CommunityRemoteProgress: Codable {
     let tutorialId: String
     let completedAt: String
 }
 
-struct NSV3CommunityBootstrapResponse: Decodable {
+struct NSV3CommunityBootstrapResponse: Codable {
     let ok: Bool
     let profile: NSV3CommunityRemoteProfile
     let channels: [NSV3CommunityRemoteChannel]
