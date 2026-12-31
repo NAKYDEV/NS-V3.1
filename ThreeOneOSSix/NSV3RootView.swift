@@ -4803,11 +4803,11 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.48"
-    static let build = 48
+    static let version = "3.49"
+    static let build = 49
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Comunidad ya está conectada a Supabase: el Chat real, los perfiles y el progreso de las Guías se guardan en la nube y se actualizan solos. El acceso sigue validándose con tu licencia de Zyron. Inicio mantiene el mini reproductor para pausar la música al instante.",
+        "Chat de Comunidad renovado: burbujas transparentes de cristal líquido, conversación estilo WhatsApp, la misma ambientación en todas las secciones y sin rótulos de licencia ni de Supabase en la pantalla. La sincronización en la nube sigue activa y el acceso se valida con la sesión de Zyron.",
         "Para ver la vista previa de Holo, pulsa el centro de la tarjeta (la zona del nombre); púlsala de nuevo para ocultarla y no hace falta activar el parche. El interruptor derecho es el único que activa o desactiva. Holo armas sigue bajo revisión y conserva el aviso y la animación sobre el arma; Holo personaje muestra la silueta verde completa apuntando.",
         "Reduce el tiempo de espera del login y la activación de Zyron: 10 s por petición y 30 s total (antes 20 s y 120 s). Las descargas de parches mantienen un timeout largo.",
         "hotd0g: el reintento de carrier baja de 60 a 30 segundos para recuperar el acceso antes.",
@@ -5133,7 +5133,7 @@ struct NSV3HomeView: View {
             detailTitle: "Nuevas funciones · v\(NSV3Release.version)",
             paragraphs: [
                 "Estos son los cambios incluidos en esta actualización.",
-                "Comunidad ya está conectada a Supabase: Chat, perfiles y progreso de Guías se guardan en la nube. El acceso se valida con la sesión de Zyron. En Inicio tienes un mini reproductor para pausar la música al instante.",
+                "Comunidad ya está conectada a Supabase y el Chat se renovó con burbujas de cristal líquido estilo WhatsApp, fondo unificado y una cabecera más limpia. En Inicio tienes un mini reproductor para pausar la música al instante.",
                 "Para ver la vista previa de una tarjeta Holo, pulsa su centro (la zona del nombre); púlsala de nuevo para ocultarla. El interruptor de la derecha es el único que activa o desactiva el parche."
             ],
             bullets: NSV3Release.highlights,

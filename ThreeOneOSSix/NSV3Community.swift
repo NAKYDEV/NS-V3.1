@@ -1218,7 +1218,6 @@ struct NSV3CommunityView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            NSV3CommunityAmbientBackground(palette: section.palette)
             content
             if showMenu {
                 menuOverlay
@@ -1650,20 +1649,17 @@ struct NSV3CommunityChatView: View {
         return String((value.isEmpty ? "YourName" : value).prefix(40))
     }
 
-    private var connectionStatusText: String {
-        if model.isConnecting {
-            return NSV3CommunityText.s("Conectando con Comunidad…", "Connecting to Community…")
+    private var channelTagline: String {
+        switch model.chatChannel {
+        case .announcements:
+            return NSV3CommunityText.s("Avisos oficiales de NS Software", "Official NS Software announcements")
+        case .general:
+            return NSV3CommunityText.s("Conversación de la comunidad", "Community conversation")
+        case .help:
+            return NSV3CommunityText.s("Ayuda sobre NS V3", "Help with NS V3")
+        case .ideas:
+            return NSV3CommunityText.s("Ideas y propuestas", "Ideas and suggestions")
         }
-        if model.isConnected {
-            return NSV3CommunityText.s(
-                "Conectado · los mensajes se guardan en Supabase.",
-                "Connected · messages are stored in Supabase."
-            )
-        }
-        return NSV3CommunityText.s(
-            "Sin conexión · esperando reconexión.",
-            "Offline · waiting to reconnect."
-        )
     }
 
     private var canSend: Bool {
@@ -1675,15 +1671,7 @@ struct NSV3CommunityChatView: View {
     var body: some View {
         VStack(spacing: 10) {
             NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
-            NSV3CommunityPageHeader(
-                eyebrow: "",
-                title: "Chat",
-                subtitle: NSV3CommunityText.s("Canales públicos para la comunidad.", "Public channels for the community."),
-                icon: "bubble.left.and.bubble.right.fill",
-                tint: accent,
-                onOpenProfile: { onOpenProfile("me") }
-            )
-            verificationCard
+            chatHeader
             if let connectionError = model.connectionError {
                 connectionBanner(connectionError)
             }
@@ -1706,30 +1694,37 @@ struct NSV3CommunityChatView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private var verificationCard: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "checkmark.shield.fill")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(NSV3Theme.activeGreen)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(NSV3CommunityText.s("Acceso con tu licencia NS V3", "Access with your NS V3 license"))
-                    .font(.system(size: 12.5, weight: .bold))
+    private var chatHeader: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Chat")
+                    .font(.system(size: 32, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                Text(NSV3CommunityText.s("No necesitas otra contraseña.", "No second password needed."))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.52))
+                HStack(spacing: 5) {
+                    Text("#\(model.chatChannel.title)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(NSV3Theme.activeGreen)
+                    Text("·")
+                        .foregroundStyle(.white.opacity(0.24))
+                    Text(channelTagline)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.50))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             }
             Spacer(minLength: 4)
-            NSV3CommunityBadge(
-                text: auth.isAuthenticated
-                    ? NSV3CommunityText.s("Verificado", "Verified")
-                    : NSV3CommunityText.s("Sin licencia", "No license"),
-                tint: auth.isAuthenticated ? NSV3Theme.activeGreen : NSV3Theme.warm
-            )
+            Button {
+                onOpenProfile("me")
+            } label: {
+                NSV3ProfileAvatar(size: 40)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 1))
+                    .shadow(color: accent.opacity(0.26), radius: 10, x: 0, y: 4)
+            }
+            .buttonStyle(NSV3PressStyle())
+            .accessibilityLabel(NSV3CommunityText.s("Abrir mi perfil", "Open my profile"))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .nsv3Glass(radius: 22)
+        .padding(.horizontal, 2)
     }
 
     private func connectionBanner(_ message: String) -> some View {
@@ -1797,7 +1792,11 @@ struct NSV3CommunityChatView: View {
                         .padding(.vertical, 7)
                         .background(
                             Capsule()
-                                .fill(selected ? accent.opacity(0.80) : Color.white.opacity(0.055))
+                                .fill(
+                                    selected
+                                        ? Color(red: 0.10, green: 0.72, blue: 0.48).opacity(0.74)
+                                        : Color.white.opacity(0.055)
+                                )
                         )
                         .overlay(
                             Capsule()
@@ -1812,160 +1811,217 @@ struct NSV3CommunityChatView: View {
     }
 
     private var messagesArea: some View {
-        ScrollView {
-            LazyVStack(spacing: 11) {
-                HStack {
-                    Text("# \(model.chatChannel.title)")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.84))
-                    Spacer()
-                    Text(model.chatChannel.isReadOnly
-                         ? NSV3CommunityText.s("Solo lectura", "Read only")
-                         : NSV3CommunityText.s("Todos pueden participar", "Everyone can join"))
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.36))
-                }
-                .padding(.horizontal, 2)
-
-                if model.chatChannel.isReadOnly {
-                    HStack(spacing: 8) {
-                        Image(systemName: "lock.fill")
+        let channelMessages = model.messages(for: model.chatChannel)
+        return ScrollView {
+            LazyVStack(spacing: 2) {
+                if channelMessages.isEmpty && model.isConnecting {
+                    VStack(spacing: 8) {
+                        NSV3GlassSpinner(size: 18, lineWidth: 1.8, tint: .white.opacity(0.75))
+                        Text(NSV3CommunityText.s("Cargando chat…", "Loading chat…"))
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(NSV3Theme.warm)
-                        Text(NSV3CommunityText.s(
-                            "Canal de anuncios: solo los administradores pueden publicar.",
-                            "Announcements channel: only admins can post."
-                        ))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.62))
-                        Spacer(minLength: 2)
+                            .foregroundStyle(.white.opacity(0.52))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.045)))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 54)
+                } else if channelMessages.isEmpty {
+                    Text(NSV3CommunityText.s(
+                        "Aún no hay mensajes en este canal. Sé el primero en escribir.",
+                        "There are no messages in this channel yet. Be the first to write."
+                    ))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.46))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 26)
+                    .padding(.top, 54)
                 }
 
-                ForEach(model.messages(for: model.chatChannel)) { message in
-                    messageRow(message)
+                ForEach(Array(channelMessages.enumerated()), id: \.element.id) { index, message in
+                    messageRow(
+                        message,
+                        previous: index > 0 ? channelMessages[index - 1] : nil
+                    )
                 }
-
-                HStack(spacing: 6) {
-                    if model.isConnecting {
-                        NSV3GlassSpinner(size: 11, lineWidth: 1.5, tint: .white.opacity(0.70))
-                    } else {
-                        Circle()
-                            .fill(model.isConnected ? NSV3Theme.activeGreen : Color.white.opacity(0.32))
-                            .frame(width: 5, height: 5)
-                    }
-                    Text(connectionStatusText)
-                        .font(.system(size: 9.5))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 2)
-                }
-                .foregroundStyle(.white.opacity(0.38))
-                .padding(.horizontal, 4)
-                .padding(.top, 2)
             }
-            .padding(.vertical, 3)
+            .padding(.horizontal, 1)
+            .padding(.top, 2)
+            .padding(.bottom, 7)
         }
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func messageRow(_ message: NSV3CommunityMessage) -> some View {
-        let mine = message.memberID == "me"
-        let isSystem = message.memberID == "system"
-        let member = model.member(message.memberID)
-        let name = mine
-            ? NSV3CommunityText.s("Tú", "You")
-            : (isSystem
-               ? (message.fallbackName ?? "NS V3")
-               : (member?.name ?? message.fallbackName ?? "NS V3"))
-        let role = isSystem
-            ? NSV3CommunityText.s("Sistema", "System")
-            : (member?.role ?? NSV3CommunityText.s("Miembro", "Member"))
+    @ViewBuilder
+    private func messageRow(
+        _ message: NSV3CommunityMessage,
+        previous: NSV3CommunityMessage?
+    ) -> some View {
+        if message.memberID == "system" {
+            systemMessageRow(message)
+        } else {
+            let mine = message.memberID == "me"
+            let member = model.member(message.memberID)
+            let startsGroup = previous?.memberID != message.memberID
+            let name = member?.name ?? message.fallbackName ?? "NS V3"
+            let role = member?.role ?? NSV3CommunityText.s("Miembro", "Member")
 
-        return HStack(alignment: .top, spacing: 8) {
             if mine {
-                Spacer(minLength: 34)
-                VStack(alignment: .trailing, spacing: 4) {
-                    messageHeader(name: name, role: role, time: message.time)
+                HStack(alignment: .bottom, spacing: 7) {
+                    Spacer(minLength: 58)
                     messageBubble(message, mine: true)
                 }
-                Button {
-                    onOpenProfile("me")
-                } label: {
-                    NSV3CommunityAvatar(memberID: "me", size: 30, member: member)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(NSV3CommunityText.s("Abrir mi perfil", "Open my profile"))
-            } else if isSystem {
-                NSV3CommunityAvatar(memberID: "system", size: 30, member: nil)
-                VStack(alignment: .leading, spacing: 4) {
-                    messageHeader(name: name, role: role, time: message.time)
-                    messageBubble(message, mine: false)
-                }
-                Spacer(minLength: 34)
+                .padding(.top, startsGroup ? 7 : 1)
             } else {
-                Button {
-                    onOpenProfile(message.memberID)
-                } label: {
-                    NSV3CommunityAvatar(memberID: message.memberID, size: 30, member: member)
+                HStack(alignment: .bottom, spacing: 7) {
+                    if startsGroup {
+                        Button {
+                            onOpenProfile(message.memberID)
+                        } label: {
+                            NSV3CommunityAvatar(
+                                memberID: message.memberID,
+                                size: 28,
+                                member: member
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            NSV3CommunityText.s("Abrir perfil de \(name)", "Open \(name)'s profile")
+                        )
+                    } else {
+                        Color.clear.frame(width: 28, height: 1)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        if startsGroup {
+                            HStack(spacing: 5) {
+                                Text(name)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.86))
+                                    .lineLimit(1)
+                                if role == NSV3CommunityText.s("Moderador", "Moderator") {
+                                    NSV3CommunityBadge(
+                                        text: NSV3CommunityText.s("MOD", "MOD"),
+                                        tint: NSV3Theme.activeGreen,
+                                        dot: false
+                                    )
+                                    .scaleEffect(0.80, anchor: .leading)
+                                } else if role == NSV3CommunityText.s("Creador", "Founder") {
+                                    NSV3CommunityBadge(
+                                        text: NSV3CommunityText.s("CREADOR", "FOUNDER"),
+                                        tint: NSV3Theme.warm,
+                                        dot: false
+                                    )
+                                    .scaleEffect(0.80, anchor: .leading)
+                                }
+                            }
+                            .padding(.leading, 4)
+                        }
+                        messageBubble(message, mine: false)
+                    }
+                    Spacer(minLength: 44)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(NSV3CommunityText.s("Abrir perfil de \(name)", "Open \(name)'s profile"))
-                VStack(alignment: .leading, spacing: 4) {
-                    messageHeader(name: name, role: role, time: message.time)
-                    messageBubble(message, mine: false)
-                }
-                Spacer(minLength: 34)
+                .padding(.top, startsGroup ? 8 : 1)
             }
         }
     }
 
-    private func messageHeader(name: String, role: String, time: String) -> some View {
-        HStack(spacing: 5) {
-            Text(name)
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundStyle(.white.opacity(0.84))
-            if role == NSV3CommunityText.s("Moderador", "Moderator") {
-                NSV3CommunityBadge(
-                    text: NSV3CommunityText.s("MOD", "MOD"),
-                    tint: NSV3Theme.activeGreen,
-                    dot: false
-                )
-                .scaleEffect(0.82, anchor: .leading)
-            } else {
-                Text(role)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.white.opacity(0.36))
+    private func systemMessageRow(_ message: NSV3CommunityMessage) -> some View {
+        HStack {
+            Spacer(minLength: 34)
+            VStack(spacing: 4) {
+                Text(message.text)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(message.time)
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.34))
             }
-            Text(time)
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.32))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background {
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .fill(Color.white.opacity(0.05))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7)
+                    )
+            }
+            Spacer(minLength: 34)
         }
+        .padding(.vertical, 5)
     }
 
     private func messageBubble(_ message: NSV3CommunityMessage, mine: Bool) -> some View {
-        Text(message.text)
-            .font(.system(size: 12.5))
-            .foregroundStyle(.white.opacity(0.94))
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                    .fill(
-                        mine
-                        ? accent.opacity(0.22)
-                        : Color.white.opacity(0.065)
+        let shape = NSV3ChatBubbleShape(mine: mine)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(message.text)
+                .font(.system(size: 13.5))
+                .foregroundStyle(.white.opacity(0.97))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 3) {
+                Spacer(minLength: 8)
+                Text(message.time)
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(mine ? 0.64 : 0.42))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(
+                    LinearGradient(
+                        colors: mine
+                            ? [
+                                Color(red: 0.18, green: 0.82, blue: 0.57).opacity(0.56),
+                                Color(red: 0.04, green: 0.42, blue: 0.33).opacity(0.34)
+                            ]
+                            : [
+                                Color.white.opacity(0.18),
+                                Color.white.opacity(0.045)
+                            ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
+                )
+                shape.fill(
+                    RadialGradient(
+                        colors: [Color.white.opacity(mine ? 0.18 : 0.12), Color.clear],
+                        center: .topLeading,
+                        startRadius: 0,
+                        endRadius: 120
+                    )
+                )
+                shape.stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(mine ? 0.58 : 0.40),
+                            Color.white.opacity(0.07),
+                            Color.white.opacity(0.15)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.9
+                )
+            }
+            .compositingGroup()
+            .shadow(
+                color: mine
+                    ? Color(red: 0.10, green: 0.86, blue: 0.54).opacity(0.16)
+                    : Color.black.opacity(0.20),
+                radius: 11,
+                x: 0,
+                y: 5
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                    .strokeBorder(Color.white.opacity(mine ? 0.18 : 0.10), lineWidth: 0.7)
-            )
+        }
     }
 
     @ViewBuilder
@@ -1980,8 +2036,12 @@ struct NSV3CommunityChatView: View {
             .foregroundStyle(.white.opacity(0.48))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(Capsule().fill(Color.black.opacity(0.20)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+            .background {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().fill(Color.white.opacity(0.035)))
+            }
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
         } else {
             HStack(spacing: 8) {
                 TextField(
@@ -1998,8 +2058,20 @@ struct NSV3CommunityChatView: View {
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 11)
-                .background(Capsule().fill(Color.black.opacity(0.23)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8))
+                .background {
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            Capsule().fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.12), Color.white.opacity(0.025)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        )
+                }
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.19), lineWidth: 0.8))
 
                 Button {
                     NSV3Haptics.light()
@@ -2022,7 +2094,10 @@ struct NSV3CommunityChatView: View {
                         .background(
                             Circle().fill(
                                 LinearGradient(
-                                    colors: [Color(red: 0.58, green: 1.0, blue: 0.83), accent],
+                                    colors: [
+                                        Color(red: 0.62, green: 1.0, blue: 0.82),
+                                        Color(red: 0.10, green: 0.80, blue: 0.52)
+                                    ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 )
@@ -2036,6 +2111,58 @@ struct NSV3CommunityChatView: View {
                 .accessibilityLabel(NSV3CommunityText.s("Enviar mensaje", "Send message"))
             }
         }
+    }
+}
+
+struct NSV3ChatBubbleShape: Shape {
+    let mine: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let topLeading: CGFloat = 22
+        let topTrailing: CGFloat = 22
+        let bottomTrailing: CGFloat = mine ? 6 : 22
+        let bottomLeading: CGFloat = mine ? 22 : 6
+        let radiusTL = min(topLeading, min(rect.width, rect.height) / 2)
+        let radiusTR = min(topTrailing, min(rect.width, rect.height) / 2)
+        let radiusBR = min(bottomTrailing, min(rect.width, rect.height) / 2)
+        let radiusBL = min(bottomLeading, min(rect.width, rect.height) / 2)
+
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + radiusTL, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - radiusTR, y: rect.minY))
+        path.addArc(
+            center: CGPoint(x: rect.maxX - radiusTR, y: rect.minY + radiusTR),
+            radius: radiusTR,
+            startAngle: .degrees(-90),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radiusBR))
+        path.addArc(
+            center: CGPoint(x: rect.maxX - radiusBR, y: rect.maxY - radiusBR),
+            radius: radiusBR,
+            startAngle: .degrees(0),
+            endAngle: .degrees(90),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.minX + radiusBL, y: rect.maxY))
+        path.addArc(
+            center: CGPoint(x: rect.minX + radiusBL, y: rect.maxY - radiusBL),
+            radius: radiusBL,
+            startAngle: .degrees(90),
+            endAngle: .degrees(180),
+            clockwise: false
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radiusTL))
+        path.addArc(
+            center: CGPoint(x: rect.minX + radiusTL, y: rect.minY + radiusTL),
+            radius: radiusTL,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        path.closeSubpath()
+        return path
     }
 }
 
