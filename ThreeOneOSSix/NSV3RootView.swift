@@ -6045,7 +6045,8 @@ struct NSV3HomeView: View {
                 "3. Vuelve a NS V3 y aplica el parche.",
                 "4. Regresa al juego.",
                 "5. Cuando aparezca el login, vuelve a NS V3.",
-                "6. Apaga el parche."
+                "6. Apaga el parche.",
+                "Para ver la vista previa de una tarjeta Holo, pulsa el centro de la tarjeta (la zona del nombre). El interruptor de la derecha es el único que activa o desactiva el parche."
             ],
             bullets: [],
             actionTitle: nil,
