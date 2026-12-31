@@ -1243,6 +1243,7 @@ enum NSV3ProfileStore {
         }
         try writeAvatarFile(jpeg, to: url)
         UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.assetId")
+        UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.userCleared")
         UserDefaults.standard.set(1.0, forKey: "nsv3.profileBanner.zoom")
         UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetX")
         UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetY")
@@ -1252,6 +1253,7 @@ enum NSV3ProfileStore {
     static func resetBanner() {
         if let url = bannerURL { try? FileManager.default.removeItem(at: url) }
         UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.assetId")
+        UserDefaults.standard.set(true, forKey: "nsv3.profileBanner.userCleared")
         UserDefaults.standard.set(1.0, forKey: "nsv3.profileBanner.zoom")
         UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetX")
         UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetY")
@@ -1829,6 +1831,16 @@ struct NSV3RootView: View {
     @AppStorage("nsv3.animations") private var animations = true
     @AppStorage("nsv3.profileName") private var communityProfileName = ""
     @AppStorage("nsv3.background") private var selectedAppBackground = ""
+    @AppStorage("nsv3.avatarRevision") private var avatarRevision = 0.0
+    @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
+    @AppStorage("nsv3.profileBanner.assetId") private var profileBannerAssetID = ""
+    @AppStorage("nsv3.profileBanner.height") private var profileBannerHeight = 152.0
+    @AppStorage("nsv3.profileBanner.zoom") private var profileBannerZoom = 1.0
+    @AppStorage("nsv3.profileBanner.offsetX") private var profileBannerOffsetX = 0.0
+    @AppStorage("nsv3.profileBanner.offsetY") private var profileBannerOffsetY = 0.0
+    @AppStorage("nsv3.community.bubbleTheme") private var bubbleTheme = "mint"
+    @AppStorage("nsv3.community.bubbleGlass") private var bubbleGlass = 0.56
+    @AppStorage("nsv3.community.bubbleGlow") private var bubbleGlow = true
     @StateObject private var syncCenter = NSV3SyncCenter()
     @StateObject private var musicPlayer = NSV3MusicPlayer()
     @StateObject private var updateCenter = NSV3UpdateCenter()
@@ -1866,6 +1878,23 @@ struct NSV3RootView: View {
             insertion: .move(edge: .trailing).combined(with: .opacity),
             removal: .move(edge: .leading).combined(with: .opacity)
         )
+    }
+
+    private var presentationSyncKey: String {
+        [
+            auth.session?.token ?? "",
+            String(communityModel.isConnected),
+            String(avatarRevision),
+            String(bannerRevision),
+            profileBannerAssetID,
+            String(profileBannerHeight),
+            String(profileBannerZoom),
+            String(profileBannerOffsetX),
+            String(profileBannerOffsetY),
+            bubbleTheme,
+            String(bubbleGlass),
+            String(bubbleGlow)
+        ].joined(separator: "|")
     }
 
     var body: some View {
@@ -2001,6 +2030,20 @@ struct NSV3RootView: View {
             await NSV3Banners.refreshCatalog(session: auth.session)
             await syncCenter.autoSync(session: auth.session)
             await musicPlayer.loadCloud(session: auth.session)
+        }
+        .task(id: presentationSyncKey) {
+            guard auth.session != nil, communityModel.isConnected else { return }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            await communityModel.syncLocalPresentation(session: auth.session)
+        }
+        .task(id: auth.session?.token) {
+            while !Task.isCancelled {
+                if auth.session != nil, communityModel.isConnected {
+                    await communityModel.syncLocalPresentation(session: auth.session)
+                }
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
         }
         .environmentObject(syncCenter)
         .environmentObject(musicPlayer)
@@ -5688,28 +5731,22 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.54"
-    static let build = 54
+    static let version = "3.55"
+    static let build = 55
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
-    static let highlights: [String] = [
-        "Fondos y banners quedan separados. El selector de fondo de la app ofrece únicamente Normal y Red de átomos; los GIF de banners ya no aparecen como fondos. Los fondos animados nuevos tendrán su propio catálogo independiente.",
-        "El banner de perfil con GIF de Zyron usa la proporción real del archivo y se ve completo, sin recortes. Las fotos de la galería mantienen los tamaños y el encuadre manual.",
-        "La portada superior de Inicio y Funciones tiene ahora su propio selector de banners, independiente del fondo de la app y del banner de perfil.",
-        "Se mantienen las transiciones entre pestañas y secciones, el logo oficial en el menú lateral y la identidad @usuario única en Comunidad.",
-        "Corrige los parches después de borrar y reinstalar Free Fire: NS V3 ya no reutiliza el contenedor antiguo que LaunchServices conserva. Comprueba que la carpeta del juego siga existiendo, descarta rutas fantasma y busca el contenedor actual antes de aplicar. Evita el error «File Documents doesn't exist» y el grant -6.",
-        "Diagnóstico universal: en Ajustes, Compatibilidad y al fallar un parche se puede ver y copiar un informe con versión de iOS, dispositivo, backend, App Group, firma, últimos accesos y el motivo real del fallo. Funciona en todos los iOS, no solo en hotd0g.",
-        "Comunidad abre directamente en Resumen, rediseñado con vidrio líquido y accesos rápidos en mosaico. El menú lateral, los perfiles y las hojas usan cristal más transparente, bordes finos y esquinas amplias.",
-        "Chat: las burbujas cortas se ajustan al texto. El perfil del menú abre Apariencia de burbujas para elegir color, intensidad del vidrio y brillo exterior; se guarda en el iPhone.",
-        "Chat de Comunidad renovado: burbujas transparentes de cristal líquido, conversación estilo WhatsApp, la misma ambientación en todas las secciones y sin rótulos de licencia ni de Supabase en la pantalla. La sincronización en la nube sigue activa y el acceso se valida con la sesión de Zyron.",
-        "Para ver la vista previa de Holo, pulsa el centro de la tarjeta (la zona del nombre); púlsala de nuevo para ocultarla y no hace falta activar el parche. El interruptor derecho es el único que activa o desactiva. Holo armas sigue bajo revisión y conserva el aviso y la animación sobre el arma; Holo personaje muestra la silueta verde completa apuntando.",
-        "Reduce el tiempo de espera del login y la activación de Zyron: 10 s por petición y 30 s total (antes 20 s y 120 s). Las descargas de parches mantienen un timeout largo.",
-        "hotd0g: el reintento de carrier baja de 60 a 30 segundos para recuperar el acceso antes.",
-        "hotd0g: añade carrier local automático en Documentos, selector de carpeta en «En mi iPhone» y diagnóstico real dentro de la app.",
-        "Corrige «la app no está instalada o no se puede abrir» en iOS 18.7.2–18.7.10: la detección de contenedores de hotd0g concede permiso antes de listar y leer las carpetas de las apps.",
-        "iOS 18.7.2–18.7.10: hotd0g permite aplicar y restaurar parches en las carpetas de Free Fire.",
-        "Aimbot + Holo armas + Holo personaje se pueden activar a la vez; nunca dos del mismo tipo.",
-        "Se mantiene kernel en iOS 17–18.7.1, bad_query en 26.0–26.6.1 y worse_query en 26.6.2–27.2.",
-        "En iOS 18.7.10 hotd0g cubre los contenedores de las apps; MobileGestalt y Supervised Mode no están disponibles sin kernel."
+    static let updateNotes: [String] = [
+        "Tu avatar y tu banner se guardan ahora en tu perfil. Los demás ven tu foto y tu banner con el mismo encuadre cuando abren tu perfil.",
+        "El color, la intensidad y el brillo de tus burbujas también se guardan en tu perfil. En el chat, cada miembro muestra sus mensajes con el estilo que eligió.",
+        "Los avatares de los demás aparecen en el chat y en su perfil. Si alguien no tiene foto, se mantienen sus iniciales.",
+        "El fondo de la app sigue siendo independiente del banner principal y del banner de perfil."
+    ]
+    static let newFeatures: [String] = [
+        "Agregada la función para guardar tu avatar en tu perfil y mostrarlo a los demás.",
+        "Agregada la función para guardar tu banner y su encuadre en tu perfil.",
+        "Agregada la función para mostrar el avatar y el banner de cada miembro.",
+        "Agregada la función para mostrar el estilo de burbujas de cada miembro.",
+        "Agregada la función para ver el Mural de actualizaciones.",
+        "Agregada la función para ver las funciones nuevas por separado."
     ]
 }
 
@@ -5964,12 +6001,12 @@ struct NSV3HomeView: View {
                 NSV3HomeStory(
                     id: "updates",
                     icon: "arrow.down.circle.fill",
-                    title: "Actualizaciones",
+                    title: "Mural de actualizaciones",
                     subtitle: "Nueva versión \(notice.version) disponible",
                     detailTitle: (notice.title.isEmpty ? "Nueva versión disponible" : notice.title) + " · \(notice.version)",
                     paragraphs: [notice.message],
                     bullets: notice.changelog.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty },
-                    actionTitle: "Ir a Discord a descargarla",
+                    actionTitle: "Descargar actualización",
                     actionURL: notice.url,
                     highlight: true
                 ),
@@ -5981,11 +6018,11 @@ struct NSV3HomeView: View {
             NSV3HomeStory(
                 id: "updates",
                 icon: "arrow.down.circle.fill",
-                title: "Actualizaciones",
+                title: "Mural de actualizaciones",
                 subtitle: "NS V3 \(NSV3Release.version) · al día",
-                detailTitle: "Novedades de NS V3 \(NSV3Release.version)",
-                paragraphs: ["Tienes la última versión instalada. Cuando haya una nueva, saldrá aquí y te avisaremos."],
-                bullets: NSV3Release.highlights,
+                detailTitle: "Mural de actualizaciones · v\(NSV3Release.version)",
+                paragraphs: [],
+                bullets: NSV3Release.updateNotes,
                 actionTitle: nil,
                 actionURL: nil,
                 highlight: false
@@ -6022,14 +6059,10 @@ struct NSV3HomeView: View {
             id: "new",
             icon: "sparkles",
             title: "Nuevas funciones",
-            subtitle: "Lo último añadido a NS V3",
+            subtitle: "Lo agregado en esta versión",
             detailTitle: "Nuevas funciones · v\(NSV3Release.version)",
-            paragraphs: [
-                "Estos son los cambios incluidos en esta actualización.",
-                "Comunidad ya está conectada a Supabase y el Chat se renovó con burbujas de cristal líquido estilo WhatsApp, fondo unificado y una cabecera más limpia. En Inicio tienes un mini reproductor para pausar la música al instante.",
-                "Para ver la vista previa de una tarjeta Holo, pulsa su centro (la zona del nombre); púlsala de nuevo para ocultarla. El interruptor de la derecha es el único que activa o desactiva el parche."
-            ],
-            bullets: NSV3Release.highlights,
+            paragraphs: [],
+            bullets: NSV3Release.newFeatures,
             actionTitle: nil,
             actionURL: nil,
             highlight: false

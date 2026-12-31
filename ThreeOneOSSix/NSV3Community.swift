@@ -198,6 +198,143 @@ struct NSV3ProfileBannerView: View {
     }
 }
 
+/// Banner de otro miembro: usa el asset animado o la imagen sincronizada y
+/// respeta el alto y el encuadre que esa persona guardó.
+struct NSV3CommunityMemberBannerView: View {
+    let member: NSV3CommunityMember
+    let accent: Color
+    let colors: [Color]
+    var cornerRadius: CGFloat = 24
+
+    @EnvironmentObject private var auth: NSV3AuthSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("nsv3.animations") private var animations = true
+    @State private var assetURL: URL?
+    @State private var remoteImage: UIImage?
+
+    private var desiredHeight: CGFloat {
+        CGFloat(min(max(member.bannerHeight, 80), 320))
+    }
+
+    private var hasRemoteBanner: Bool {
+        !member.bannerAssetId.isEmpty || !member.bannerURL.isEmpty
+    }
+
+    private var assetAspectRatio: CGFloat {
+        if let url = assetURL,
+           let image = UIImage(contentsOfFile: url.path),
+           image.size.height > 0 {
+            return image.size.width / image.size.height
+        }
+        return 16.0 / 9.0
+    }
+
+    private var bannerSurface: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(
+                    colors: colors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                if let url = assetURL {
+                    NSV3GIFBackgroundView(url: url, animated: animations && !reduceMotion)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                } else if let image = remoteImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(CGFloat(min(max(member.bannerZoom, 1), 2.6)))
+                        .offset(
+                            x: CGFloat(min(max(member.bannerOffsetX, -0.8), 0.8)) * proxy.size.width,
+                            y: CGFloat(min(max(member.bannerOffsetY, -0.8), 0.8)) * proxy.size.height
+                        )
+                }
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.10),
+                        Color.clear,
+                        Color.black.opacity(0.34)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .allowsHitTesting(false)
+                Circle()
+                    .fill(Color.white.opacity(0.16))
+                    .frame(width: 120, height: 120)
+                    .blur(radius: 32)
+                    .offset(x: -proxy.size.width * 0.30, y: -52)
+                    .allowsHitTesting(false)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+        }
+    }
+
+    @ViewBuilder
+    private var sizedBanner: some View {
+        if !member.bannerAssetId.isEmpty, assetURL != nil {
+            bannerSurface
+                .aspectRatio(assetAspectRatio, contentMode: .fit)
+        } else {
+            bannerSurface
+                .frame(height: hasRemoteBanner ? desiredHeight : 112)
+        }
+    }
+
+    var body: some View {
+        sizedBanner
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.56), Color.white.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            )
+            .shadow(color: .black.opacity(0.22), radius: 15, x: 0, y: 8)
+            .task(id: "\(member.bannerAssetId)|\(member.bannerURL)") {
+                assetURL = nil
+                remoteImage = nil
+                if !member.bannerAssetId.isEmpty,
+                   let info = NSV3Banners.entries.first(where: { $0.id == member.bannerAssetId }),
+                   let local = NSV3Backgrounds.fileURL(for: info),
+                   FileManager.default.fileExists(atPath: local.path) {
+                    assetURL = local
+                    return
+                }
+                if !member.bannerAssetId.isEmpty,
+                   let info = NSV3Banners.entries.first(where: { $0.id == member.bannerAssetId }),
+                   let session = auth.session,
+                   let downloaded = try? await NSV3Backgrounds.download(info, session: session) {
+                    assetURL = downloaded
+                    return
+                }
+                guard !member.bannerURL.isEmpty,
+                      let url = URL(string: member.bannerURL) else { return }
+                if let cached = NSV3CommunityImageCache.cache.object(forKey: member.bannerURL as NSString) {
+                    remoteImage = cached
+                    return
+                }
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 15
+                request.cachePolicy = .returnCacheDataElseLoad
+                guard let (data, response) = try? await URLSession.shared.data(for: request),
+                      (response as? HTTPURLResponse)?.statusCode == 200,
+                      let image = UIImage(data: data) else { return }
+                NSV3CommunityImageCache.cache.setObject(image, forKey: member.bannerURL as NSString)
+                remoteImage = image
+            }
+            .accessibilityLabel(NSV3CommunityText.s("Banner de perfil", "Profile banner"))
+    }
+}
+
 struct NSV3ProfileBannerEditorSheet: View {
     let accent: Color
     @EnvironmentObject private var auth: NSV3AuthSession
@@ -638,6 +775,7 @@ struct NSV3ProfileBannerEditorSheet: View {
         do {
             _ = try await NSV3Backgrounds.download(banner, session: session)
             assetID = banner.id
+            UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.userCleared")
             bannerZoom = 1
             bannerOffsetX = 0
             bannerOffsetY = 0
@@ -1157,6 +1295,14 @@ struct NSV3CommunityMember: Identifiable {
     let joined: String
     var rawRole: String = "member"
     var username: String = ""
+    var avatarURL: String = ""
+    var bannerURL: String = ""
+    var bannerAssetId: String = ""
+    var bannerHeight: Double = 152
+    var bannerZoom: Double = 1
+    var bannerOffsetX: Double = 0
+    var bannerOffsetY: Double = 0
+    var bubbleAppearance: NSV3BubbleAppearance = .standard
 
     var initials: String {
         let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
@@ -1369,6 +1515,7 @@ final class NSV3CommunityModel: ObservableObject {
     private(set) var ownProfileID: String?
     private var ownProfile: NSV3CommunityRemoteProfile?
     private var isRefreshing = false
+    private var isSyncingPresentation = false
     private var lastCacheSignature: String?
 
     var ownRole: String { ownProfile?.role ?? "member" }
@@ -1547,6 +1694,177 @@ final class NSV3CommunityModel: ObservableObject {
         }
     }
 
+    private func applyOwnProfile(_ profile: NSV3CommunityRemoteProfile) {
+        ownProfileID = profile.id
+        ownProfile = profile
+        persistUsername(profile.username)
+        members["me"] = makeMember(profile, key: "me")
+        isConnected = true
+        connectionError = nil
+    }
+
+    private func storedDouble(_ key: String, defaultValue: Double) -> Double {
+        guard let value = UserDefaults.standard.object(forKey: key) as? NSNumber else {
+            return defaultValue
+        }
+        return value.doubleValue
+    }
+
+    private func storedBool(_ key: String, defaultValue: Bool) -> Bool {
+        guard let value = UserDefaults.standard.object(forKey: key) as? NSNumber else {
+            return defaultValue
+        }
+        return value.boolValue
+    }
+
+    private func jpegForUpload(_ data: Data?, maxSide: CGFloat, quality: CGFloat = 0.82) -> Data? {
+        guard let data, let image = UIImage(data: data) else { return nil }
+        let longest = max(image.size.width, image.size.height)
+        guard longest > 0 else { return nil }
+        let scale = min(1, maxSide / longest)
+        let target = CGSize(
+            width: max(1, image.size.width * scale),
+            height: max(1, image.size.height * scale)
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        var compression = quality
+        while compression >= 0.40 {
+            if let jpeg = rendered.jpegData(compressionQuality: compression), jpeg.count <= 2_000_000 {
+                return jpeg
+            }
+            compression -= 0.08
+        }
+        return nil
+    }
+
+    /// Sincroniza la presentación local con el perfil. Primero sube lo que el
+    /// usuario tiene en este dispositivo; los demás miembros lo reciben en el
+    /// siguiente bootstrap o sondeo. No borra una imagen remota por el simple
+    /// hecho de que este dispositivo aún no la tenga en caché.
+    func syncLocalPresentation(session: NSV3Session?) async {
+        guard let session, isConnected, ownProfile != nil, !isSyncingPresentation else { return }
+        isSyncingPresentation = true
+        defer { isSyncingPresentation = false }
+        let defaults = UserDefaults.standard
+
+        // Avatar local -> perfil.
+        let avatarRevision = defaults.double(forKey: "nsv3.avatarRevision")
+        let syncedAvatarRevision = defaults.double(forKey: "nsv3.profileMedia.syncedAvatarRevision")
+        if avatarRevision > syncedAvatarRevision + 0.0001,
+           let avatar = jpegForUpload(NSV3ProfileStore.avatarData(), maxSide: 512),
+           let response = try? await NSV3CommunityAPI.uploadProfileMedia(
+               session: session,
+               kind: "avatar",
+               jpeg: avatar
+           ) {
+            applyOwnProfile(response.profile)
+            defaults.set(avatarRevision, forKey: "nsv3.profileMedia.syncedAvatarRevision")
+        }
+
+        // Color y acabado de las burbujas.
+        if let remote = ownProfile {
+            let theme = defaults.string(forKey: "nsv3.community.bubbleTheme") ?? "mint"
+            let glass = min(max(storedDouble("nsv3.community.bubbleGlass", defaultValue: 0.56), 0.20), 0.78)
+            let glow = storedBool("nsv3.community.bubbleGlow", defaultValue: true)
+            let remoteTheme = remote.bubbleTheme ?? "mint"
+            let remoteGlass = remote.bubbleGlass ?? 0.56
+            let remoteGlow = remote.bubbleGlow ?? true
+            if remoteTheme != theme || abs(remoteGlass - glass) > 0.001 || remoteGlow != glow {
+                if let response = try? await NSV3CommunityAPI.updateProfile(
+                    session: session,
+                    bubbleTheme: theme,
+                    bubbleGlass: glass,
+                    bubbleGlow: glow
+                ) {
+                    applyOwnProfile(response.profile)
+                }
+            }
+        }
+
+        // Banner: asset animado o imagen local con su encuadre.
+        if let remote = ownProfile {
+            let assetID = defaults.string(forKey: "nsv3.profileBanner.assetId") ?? ""
+            let height = min(max(storedDouble("nsv3.profileBanner.height", defaultValue: 152), 80), 320)
+            let zoom = min(max(storedDouble("nsv3.profileBanner.zoom", defaultValue: 1), 1), 2.6)
+            let offsetX = min(max(storedDouble("nsv3.profileBanner.offsetX", defaultValue: 0), -0.8), 0.8)
+            let offsetY = min(max(storedDouble("nsv3.profileBanner.offsetY", defaultValue: 0), -0.8), 0.8)
+            let remoteHeight = remote.bannerHeight ?? 152
+            let remoteZoom = remote.bannerZoom ?? 1
+            let remoteOffsetX = remote.bannerOffsetX ?? 0
+            let remoteOffsetY = remote.bannerOffsetY ?? 0
+            let adjustmentsDiffer = abs(remoteHeight - height) > 0.001
+                || abs(remoteZoom - zoom) > 0.001
+                || abs(remoteOffsetX - offsetX) > 0.001
+                || abs(remoteOffsetY - offsetY) > 0.001
+            let localImageData = NSV3ProfileStore.bannerData()
+            let bannerRevision = defaults.double(forKey: "nsv3.bannerRevision")
+            let syncedRevision = defaults.double(forKey: "nsv3.profileBanner.syncedRevision")
+            let userCleared = defaults.bool(forKey: "nsv3.profileBanner.userCleared")
+
+            if !assetID.isEmpty {
+                if remote.bannerAssetId != assetID || remote.bannerURL != nil || adjustmentsDiffer {
+                    if let response = try? await NSV3CommunityAPI.updateProfile(
+                        session: session,
+                        bannerAssetId: assetID,
+                        bannerHeight: height,
+                        bannerZoom: zoom,
+                        bannerOffsetX: offsetX,
+                        bannerOffsetY: offsetY
+                    ) {
+                        applyOwnProfile(response.profile)
+                    }
+                }
+            } else if let rawLocalImage = localImageData {
+                if remote.bannerURL == nil || remote.bannerAssetId != nil || bannerRevision > syncedRevision + 0.0001 {
+                    if let localImage = jpegForUpload(rawLocalImage, maxSide: 1400, quality: 0.80),
+                       let response = try? await NSV3CommunityAPI.uploadProfileMedia(
+                        session: session,
+                        kind: "banner",
+                        jpeg: localImage,
+                        bannerHeight: height,
+                        bannerZoom: zoom,
+                        bannerOffsetX: offsetX,
+                        bannerOffsetY: offsetY
+                    ) {
+                        applyOwnProfile(response.profile)
+                        defaults.set(bannerRevision, forKey: "nsv3.profileBanner.syncedRevision")
+                    }
+                } else if adjustmentsDiffer {
+                    if let response = try? await NSV3CommunityAPI.updateProfile(
+                        session: session,
+                        bannerHeight: height,
+                        bannerZoom: zoom,
+                        bannerOffsetX: offsetX,
+                        bannerOffsetY: offsetY
+                    ) {
+                        applyOwnProfile(response.profile)
+                    }
+                }
+            } else if userCleared {
+                if remote.bannerURL != nil || remote.bannerAssetId != nil {
+                    if let response = try? await NSV3CommunityAPI.updateProfile(
+                        session: session,
+                        clearBanner: true,
+                        bannerHeight: height,
+                        bannerZoom: zoom,
+                        bannerOffsetX: offsetX,
+                        bannerOffsetY: offsetY
+                    ) {
+                        applyOwnProfile(response.profile)
+                        defaults.set(false, forKey: "nsv3.profileBanner.userCleared")
+                    }
+                } else {
+                    defaults.set(false, forKey: "nsv3.profileBanner.userCleared")
+                }
+            }
+        }
+    }
+
     func updateRole(
         session: NSV3Session?,
         profileID: String,
@@ -1660,7 +1978,19 @@ final class NSV3CommunityModel: ObservableObject {
             achievements: 0,
             joined: joinedLabel(remote.createdAt),
             rawRole: remote.role,
-            username: remote.username ?? ""
+            username: remote.username ?? "",
+            avatarURL: remote.avatarURL ?? "",
+            bannerURL: remote.bannerURL ?? "",
+            bannerAssetId: remote.bannerAssetId ?? "",
+            bannerHeight: remote.bannerHeight ?? 152,
+            bannerZoom: remote.bannerZoom ?? 1,
+            bannerOffsetX: remote.bannerOffsetX ?? 0,
+            bannerOffsetY: remote.bannerOffsetY ?? 0,
+            bubbleAppearance: NSV3BubbleAppearance(
+                theme: NSV3BubbleTheme(rawValue: remote.bubbleTheme ?? "") ?? .mint,
+                glass: remote.bubbleGlass ?? 0.56,
+                glowing: remote.bubbleGlow ?? true
+            )
         )
     }
 
@@ -1754,7 +2084,14 @@ final class NSV3CommunityModel: ObservableObject {
             String(response.progress.count),
             lastProgress?.tutorialId ?? "",
             String(response.profiles.count),
-            response.profiles.compactMap { $0.username }.joined(separator: ",")
+            response.profiles.compactMap { $0.username }.joined(separator: ","),
+            response.profile.avatarURL ?? "",
+            response.profile.bannerURL ?? "",
+            response.profile.bannerAssetId ?? "",
+            response.profile.bubbleTheme ?? "",
+            response.profiles.map {
+                "\($0.id):\($0.avatarURL ?? ""):\($0.bannerURL ?? ""):\($0.bannerAssetId ?? ""):\($0.bubbleTheme ?? ""):\($0.bubbleGlass ?? 0)"
+            }.joined(separator: ";")
         ].joined(separator: "|")
     }
 
@@ -2075,39 +2412,81 @@ struct NSV3CommunityBadge: View {
     }
 }
 
+enum NSV3CommunityImageCache {
+    static let cache = NSCache<NSString, UIImage>()
+}
+
 struct NSV3CommunityAvatar: View {
     let memberID: String
     let size: CGFloat
     var member: NSV3CommunityMember? = nil
+    @State private var remoteImage: UIImage?
+
+    private var remoteURLString: String {
+        member?.avatarURL ?? ""
+    }
+
+    private func remoteAvatar(_ image: UIImage) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.34), lineWidth: 0.8))
+    }
 
     var body: some View {
-        if memberID == "me" {
-            NSV3ProfileAvatar(size: size)
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8))
-        } else if let resolved = member ?? NSV3CommunityDemo.member(memberID) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [resolved.tint.opacity(0.95), resolved.tint.opacity(0.50)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+        Group {
+            if memberID == "me" {
+                if NSV3ProfileStore.avatarData() != nil || remoteImage == nil {
+                    NSV3ProfileAvatar(size: size)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8))
+                } else if let remoteImage {
+                    remoteAvatar(remoteImage)
+                }
+            } else if let remoteImage {
+                remoteAvatar(remoteImage)
+            } else if let resolved = member ?? NSV3CommunityDemo.member(memberID) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [resolved.tint.opacity(0.95), resolved.tint.opacity(0.50)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    )
-                Text(resolved.initials)
-                    .font(.system(size: max(9, size * 0.34), weight: .bold))
-                    .foregroundStyle(.white)
+                    Text(resolved.initials)
+                        .font(.system(size: max(9, size * 0.34), weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: size, height: size)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
+            } else {
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.12))
+                    Text("NS")
+                        .font(.system(size: max(9, size * 0.30), weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: size, height: size)
             }
-            .frame(width: size, height: size)
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
-        } else {
-            ZStack {
-                Circle().fill(Color.white.opacity(0.12))
-                Text("NS")
-                    .font(.system(size: max(9, size * 0.30), weight: .bold))
-                    .foregroundStyle(.white)
+        }
+        .task(id: remoteURLString) {
+            remoteImage = nil
+            guard let url = URL(string: remoteURLString) else { return }
+            if let cached = NSV3CommunityImageCache.cache.object(forKey: remoteURLString as NSString) {
+                remoteImage = cached
+                return
             }
-            .frame(width: size, height: size)
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 15
+            request.cachePolicy = .returnCacheDataElseLoad
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let image = UIImage(data: data) else { return }
+            NSV3CommunityImageCache.cache.setObject(image, forKey: remoteURLString as NSString)
+            remoteImage = image
         }
     }
 }
@@ -3369,11 +3748,19 @@ struct NSV3CommunityChatView: View {
     }
 
     private func messageBubble(_ message: NSV3CommunityMessage, mine: Bool) -> some View {
+        let appearance: NSV3BubbleAppearance
+        if mine {
+            appearance = bubbleAppearance
+        } else if let member = model.member(message.memberID) {
+            appearance = member.bubbleAppearance
+        } else {
+            appearance = .standard
+        }
         NSV3ChatBubbleContent(
             text: message.text,
             time: message.time,
             mine: mine,
-            appearance: bubbleAppearance
+            appearance: appearance
         )
     }
 
@@ -3655,15 +4042,10 @@ struct NSV3ChatBubbleBackground: View {
             shape.fill(.ultraThinMaterial)
             shape.fill(
                 LinearGradient(
-                    colors: mine
-                        ? [
-                            appearance.theme.top.opacity(appearance.topOpacity),
-                            appearance.theme.bottom.opacity(appearance.bottomOpacity)
-                        ]
-                        : [
-                            Color.white.opacity(0.18),
-                            Color.white.opacity(0.045)
-                        ],
+                    colors: [
+                        appearance.theme.top.opacity(appearance.topOpacity),
+                        appearance.theme.bottom.opacity(appearance.bottomOpacity)
+                    ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -3691,10 +4073,10 @@ struct NSV3ChatBubbleBackground: View {
         }
         .compositingGroup()
         .shadow(
-            color: mine && appearance.glowing
+            color: appearance.glowing
                 ? appearance.theme.glow.opacity(0.22)
                 : Color.black.opacity(0.20),
-            radius: mine && appearance.glowing ? 13 : 11,
+            radius: appearance.glowing ? 13 : 11,
             x: 0,
             y: 5
         )
@@ -3769,8 +4151,8 @@ struct NSV3BubbleAppearanceSheet: View {
                                 .font(.system(size: 28, weight: .heavy, design: .rounded))
                                 .foregroundStyle(.white)
                             Text(NSV3CommunityText.s(
-                                "Solo cambia tus mensajes. Se guarda en este iPhone.",
-                                "Only changes your messages. Saved on this iPhone."
+                                "Tu estilo se guarda en tu perfil y los demás lo verán en tus mensajes.",
+                                "Your style is saved to your profile and others will see it on your messages."
                             ))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.58))
@@ -5385,14 +5767,14 @@ struct NSV3CommunityProfileSheet: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     ZStack(alignment: .bottomLeading) {
-                        NSV3ProfileBannerView(
-                            accent: accent,
-                            colors: bannerColors,
-                            cornerRadius: 24
-                        )
-                        .id(bannerRevision)
-                        .overlay(alignment: .topTrailing) {
-                            if isMe {
+                        if isMe {
+                            NSV3ProfileBannerView(
+                                accent: accent,
+                                colors: bannerColors,
+                                cornerRadius: 24
+                            )
+                            .id(bannerRevision)
+                            .overlay(alignment: .topTrailing) {
                                 Button {
                                     showBannerEditor = true
                                     NSV3Haptics.light()
@@ -5411,6 +5793,13 @@ struct NSV3CommunityProfileSheet: View {
                                 .buttonStyle(NSV3PressStyle())
                                 .padding(10)
                             }
+                        } else {
+                            NSV3CommunityMemberBannerView(
+                                member: member,
+                                accent: accent,
+                                colors: bannerColors,
+                                cornerRadius: 24
+                            )
                         }
                         NSV3CommunityAvatar(memberID: memberID, size: 76, member: member)
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.72), lineWidth: 1.5))

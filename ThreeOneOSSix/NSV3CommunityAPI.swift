@@ -16,7 +16,25 @@ struct NSV3CommunityRemoteProfile: Codable {
     let messagesCount: Int
     let guidesCount: Int
     let discordId: String?
+    let avatarURL: String?
+    let bannerURL: String?
+    let bannerAssetId: String?
+    let bannerHeight: Double?
+    let bannerZoom: Double?
+    let bannerOffsetX: Double?
+    let bannerOffsetY: Double?
+    let bubbleTheme: String?
+    let bubbleGlass: Double?
+    let bubbleGlow: Bool?
     let createdAt: String
+}
+
+struct NSV3CommunityMediaTicketResponse: Decodable {
+    let ok: Bool
+    let kind: String
+    let path: String
+    let uploadURL: String
+    let token: String?
 }
 
 struct NSV3CommunityRemoteChannel: Codable {
@@ -123,13 +141,93 @@ enum NSV3CommunityAPI {
         session: NSV3Session,
         displayName: String? = nil,
         username: String? = nil,
-        bio: String? = nil
+        bio: String? = nil,
+        clearBanner: Bool? = nil,
+        bannerAssetId: String? = nil,
+        bannerHeight: Double? = nil,
+        bannerZoom: Double? = nil,
+        bannerOffsetX: Double? = nil,
+        bannerOffsetY: Double? = nil,
+        bubbleTheme: String? = nil,
+        bubbleGlass: Double? = nil,
+        bubbleGlow: Bool? = nil
     ) async throws -> NSV3CommunityProfileResponse {
         var extra: [String: Any] = [:]
         if let displayName { extra["displayName"] = displayName }
         if let username { extra["username"] = username }
         if let bio { extra["bio"] = bio }
+        if let clearBanner { extra["clearBanner"] = clearBanner }
+        if let bannerAssetId { extra["bannerAssetId"] = bannerAssetId }
+        if let bannerHeight { extra["bannerHeight"] = bannerHeight }
+        if let bannerZoom { extra["bannerZoom"] = bannerZoom }
+        if let bannerOffsetX { extra["bannerOffsetX"] = bannerOffsetX }
+        if let bannerOffsetY { extra["bannerOffsetY"] = bannerOffsetY }
+        if let bubbleTheme { extra["bubbleTheme"] = bubbleTheme }
+        if let bubbleGlass { extra["bubbleGlass"] = bubbleGlass }
+        if let bubbleGlow { extra["bubbleGlow"] = bubbleGlow }
         return try await perform(action: "update_profile", session: session, extra: extra)
+    }
+
+    static func uploadProfileMedia(
+        session: NSV3Session,
+        kind: String,
+        jpeg: Data,
+        bannerHeight: Double? = nil,
+        bannerZoom: Double? = nil,
+        bannerOffsetX: Double? = nil,
+        bannerOffsetY: Double? = nil
+    ) async throws -> NSV3CommunityProfileResponse {
+        let ticket: NSV3CommunityMediaTicketResponse = try await perform(
+            action: "media_upload_url",
+            session: session,
+            extra: ["kind": kind, "byteCount": jpeg.count]
+        )
+        guard let url = URL(string: ticket.uploadURL) else {
+            throw NSV3CommunityAPIError(
+                code: "invalid_upload_url",
+                message: NSV3CommunityText.s(
+                    "No se pudo preparar la subida de la imagen.",
+                    "The image upload could not be prepared."
+                )
+            )
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 30
+        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        request.setValue("true", forHTTPHeaderField: "x-upsert")
+        request.httpBody = jpeg
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw NSV3CommunityAPIError(
+                code: "media_upload_failed",
+                message: NSV3CommunityText.s(
+                    "No se pudo subir la imagen. Comprueba tu conexión.",
+                    "The image could not be uploaded. Check your connection."
+                )
+            )
+        }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw NSV3CommunityAPIError(
+                code: "media_upload_failed",
+                message: NSV3CommunityText.s(
+                    "No se pudo subir la imagen.",
+                    "The image could not be uploaded."
+                )
+            )
+        }
+        _ = data
+        var extra: [String: Any] = ["kind": kind]
+        if kind == "banner" {
+            if let bannerHeight { extra["bannerHeight"] = bannerHeight }
+            if let bannerZoom { extra["bannerZoom"] = bannerZoom }
+            if let bannerOffsetX { extra["bannerOffsetX"] = bannerOffsetX }
+            if let bannerOffsetY { extra["bannerOffsetY"] = bannerOffsetY }
+        }
+        return try await perform(action: "commit_media", session: session, extra: extra)
     }
 
     static func reportMessage(
