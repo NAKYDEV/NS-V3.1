@@ -6704,7 +6704,7 @@ struct NSV3CoverBannerPickerSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(NSV3PressStyle())
-        .disabled(!downloading.isEmpty)
+        .disabled(!self.downloading.isEmpty)
     }
 
     @MainActor
