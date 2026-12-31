@@ -153,6 +153,18 @@ enum NSV3CommunityAPI {
         )
     }
 
+    static func setRole(
+        session: NSV3Session,
+        profileID: String,
+        role: String
+    ) async throws -> NSV3CommunityProfileResponse {
+        try await perform(
+            action: "set_role",
+            session: session,
+            extra: ["profileId": profileID, "role": role]
+        )
+    }
+
     private static func perform<T: Decodable>(
         action: String,
         session: NSV3Session,

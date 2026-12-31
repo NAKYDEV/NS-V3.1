@@ -942,6 +942,8 @@ struct NSV3DiscordProfile: Codable, Equatable {
     let username: String
     let globalName: String
     let avatar: String
+    let banner: String?
+    let bio: String?
 
     var displayName: String {
         globalName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? username : globalName
@@ -956,6 +958,13 @@ struct NSV3DiscordProfile: Codable, Equatable {
         }
         guard let numericID = UInt64(id) else { return nil }
         return URL(string: "https://cdn.discordapp.com/embed/avatars/\((numericID >> 22) % 6).png")
+    }
+
+    var bannerURL: URL? {
+        guard let banner, !banner.isEmpty else { return nil }
+        let animated = banner.hasPrefix("a_")
+        let ext = animated ? "gif" : "png"
+        return URL(string: "https://cdn.discordapp.com/banners/\(id)/\(banner).\(ext)?size=600")
     }
 }
 
@@ -1097,7 +1106,9 @@ final class NSV3DiscordAuth: ObservableObject {
                 id: id,
                 username: username,
                 globalName: json["global_name"] as? String ?? "",
-                avatar: json["avatar"] as? String ?? ""
+                avatar: json["avatar"] as? String ?? "",
+                banner: json["banner"] as? String,
+                bio: json["bio"] as? String
             )
             self.profile = profile
             if let encoded = try? JSONEncoder().encode(profile) {
@@ -1160,6 +1171,33 @@ final class NSV3DiscordAuth: ObservableObject {
             return true
         } catch {
             errorMessage = "No se pudo descargar tu foto de Discord: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Copies the connected account's Discord banner into the local profile
+    /// banner. This is opt-in: syncing Discord never replaces a banner the
+    /// person already chose unless they tap the button.
+    @discardableResult
+    func reapplyBanner() async -> Bool {
+        guard let profile, let bannerURL = profile.bannerURL else {
+            errorMessage = "No hay un banner de Discord disponible para esta cuenta."
+            return false
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let (data, response) = try await URLSession.shared.data(from: bannerURL)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  !data.isEmpty, UIImage(data: data) != nil else {
+                errorMessage = "No se pudo descargar tu banner de Discord."
+                return false
+            }
+            try NSV3ProfileStore.saveBanner(data)
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = "No se pudo descargar tu banner de Discord: \(error.localizedDescription)"
             return false
         }
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 // MARK: - Kit / Comunidad language
 //
@@ -17,6 +18,65 @@ enum NSV3CommunityText {
 }
 
 // MARK: - Liquid glass sheets
+struct NSV3BannerArt: View {
+    let imageData: Data?
+    let colors: [Color]
+    var height: CGFloat = 108
+    var cornerRadius: CGFloat = 24
+
+    private var image: UIImage? {
+        imageData.flatMap { UIImage(data: $0) }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(
+                    colors: colors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .saturation(1.08)
+                }
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.10),
+                        Color.clear,
+                        Color.black.opacity(0.36)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Circle()
+                    .fill(Color.white.opacity(0.18))
+                    .frame(width: 120, height: 120)
+                    .blur(radius: 34)
+                    .offset(x: -proxy.size.width * 0.30, y: -52)
+            }
+        }
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.56), Color.white.opacity(0.08)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
+        .shadow(color: .black.opacity(0.22), radius: 15, x: 0, y: 8)
+    }
+}
+
 struct NSV3LiquidSheetBackground: View {
     let accent: Color
 
@@ -520,6 +580,7 @@ struct NSV3CommunityMember: Identifiable {
     let guides: Int
     let achievements: Int
     let joined: String
+    var rawRole: String = "member"
 
     var initials: String {
         let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
@@ -545,6 +606,24 @@ enum NSV3CommunityChannel: String, CaseIterable, Identifiable, Hashable {
     }
 
     var isReadOnly: Bool { self == .announcements }
+
+    var icon: String {
+        switch self {
+        case .announcements: return "megaphone.fill"
+        case .general: return "bubble.left.and.bubble.right.fill"
+        case .help: return "lifebuoy.fill"
+        case .ideas: return "lightbulb.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .announcements: return Color(red: 1.0, green: 0.72, blue: 0.34)
+        case .general: return Color(red: 0.32, green: 0.72, blue: 1.0)
+        case .help: return Color(red: 0.36, green: 0.86, blue: 0.76)
+        case .ideas: return Color(red: 0.78, green: 0.56, blue: 1.0)
+        }
+    }
 }
 
 struct NSV3CommunityMessage: Identifiable, Equatable {
@@ -716,6 +795,14 @@ final class NSV3CommunityModel: ObservableObject {
     private var isRefreshing = false
     private var lastCacheSignature: String?
 
+    var ownRole: String { ownProfile?.role ?? "member" }
+    var ownDisplayName: String { ownProfile?.displayName ?? NSV3CommunityText.s("Miembro NS V3", "NS V3 member") }
+    var ownMessagesCount: Int { ownProfile?.messagesCount ?? 0 }
+    var ownGuidesCount: Int { ownProfile?.guidesCount ?? 0 }
+    var canWriteReadOnlyChannels: Bool {
+        ownRole == "moderator" || ownRole == "founder"
+    }
+
     init() {
         loadCachedBootstrap()
     }
@@ -761,7 +848,8 @@ final class NSV3CommunityModel: ObservableObject {
 
     func sendMessage(session: NSV3Session?) async {
         let text = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !chatChannel.isReadOnly, !isSending else { return }
+        guard !text.isEmpty, !isSending else { return }
+        if chatChannel.isReadOnly && !canWriteReadOnlyChannels { return }
         guard let session else {
             sendError = NSV3CommunityText.s(
                 "Inicia sesión con tu licencia NS V3 para enviar mensajes.",
@@ -807,6 +895,82 @@ final class NSV3CommunityModel: ObservableObject {
                 chatDraft = text
             }
             sendError = friendlyMessage(error)
+        }
+    }
+
+    func updateDisplayName(session: NSV3Session?, displayName: String) async -> String? {
+        guard let session else {
+            return NSV3CommunityText.s(
+                "Inicia sesión para cambiar tu nombre de Comunidad.",
+                "Sign in to change your Community name."
+            )
+        }
+        do {
+            let response = try await NSV3CommunityAPI.updateProfile(
+                session: session,
+                displayName: displayName
+            )
+            ownProfileID = response.profile.id
+            ownProfile = response.profile
+            members["me"] = makeMember(response.profile, key: "me")
+            isConnected = true
+            connectionError = nil
+            return nil
+        } catch {
+            return friendlyMessage(error)
+        }
+    }
+
+    func updateBio(session: NSV3Session?, bio: String) async -> String? {
+        guard let session else {
+            return NSV3CommunityText.s(
+                "Inicia sesión para cambiar tu biografía.",
+                "Sign in to change your bio."
+            )
+        }
+        do {
+            let response = try await NSV3CommunityAPI.updateProfile(
+                session: session,
+                bio: bio
+            )
+            ownProfile = response.profile
+            ownProfileID = response.profile.id
+            members["me"] = makeMember(response.profile, key: "me")
+            isConnected = true
+            connectionError = nil
+            return nil
+        } catch {
+            return friendlyMessage(error)
+        }
+    }
+
+    func updateRole(
+        session: NSV3Session?,
+        profileID: String,
+        role: String
+    ) async -> String? {
+        guard let session else {
+            return NSV3CommunityText.s(
+                "Inicia sesión para asignar roles.",
+                "Sign in to assign roles."
+            )
+        }
+        do {
+            let response = try await NSV3CommunityAPI.setRole(
+                session: session,
+                profileID: profileID,
+                role: role
+            )
+            let key = profileID == ownProfileID ? "me" : profileID
+            members[key] = makeMember(response.profile, key: key)
+            if profileID == ownProfileID {
+                ownProfile = response.profile
+            }
+            isConnected = true
+            connectionError = nil
+            return nil
+        } catch {
+            return friendlyMessage(error)
         }
     }
 
@@ -890,7 +1054,8 @@ final class NSV3CommunityModel: ObservableObject {
             messages: remote.messagesCount,
             guides: remote.guidesCount,
             achievements: 0,
-            joined: joinedLabel(remote.createdAt)
+            joined: joinedLabel(remote.createdAt),
+            rawRole: remote.role
         )
     }
 
@@ -1420,6 +1585,8 @@ struct NSV3CommunityView: View {
     @Binding var section: NSV3CommunitySection
     @State private var showMenu = false
     @State private var showBubbleSettings = false
+    @State private var showProfileGuide = false
+    @AppStorage("nsv3.community.profileGuide.v1") private var profileGuideSeen = false
 
     private var communityDisplayName: String {
         let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1439,6 +1606,16 @@ struct NSV3CommunityView: View {
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                     showMenu = false
                 }
+            }
+        }
+        .onAppear {
+            if model.isConnected && !profileGuideSeen {
+                showProfileGuide = true
+            }
+        }
+        .onChange(of: model.isConnected) { connected in
+            if connected && !profileGuideSeen {
+                showProfileGuide = true
             }
         }
         .task(id: auth.session?.token) {
@@ -1479,6 +1656,14 @@ struct NSV3CommunityView: View {
                 memberID: request.id,
                 remoteMember: model.member(request.id),
                 accent: accent,
+                viewerRole: model.ownRole,
+                onSetRole: { role in
+                    await model.updateRole(
+                        session: auth.session,
+                        profileID: request.id,
+                        role: role
+                    )
+                },
                 onBubbleSettings: {
                     showBubbleSettings = true
                 }
@@ -1486,6 +1671,14 @@ struct NSV3CommunityView: View {
         }
         .sheet(isPresented: $showBubbleSettings) {
             NSV3BubbleAppearanceSheet(accent: accent)
+        }
+        .sheet(isPresented: $showProfileGuide) {
+            NSV3CommunityProfileGuideSheet(
+                model: model,
+                accent: accent
+            ) {
+                profileGuideSeen = true
+            }
         }
     }
 
@@ -1640,6 +1833,8 @@ struct NSV3CommunitySummaryView: View {
                     onOpenProfile: { onOpenProfile("me") }
                 )
                 featuredCard
+                    .id(featured.id)
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 featuredDots
 
                 NSV3CommunityLabel(
@@ -2001,14 +2196,20 @@ struct NSV3CommunitySummaryView: View {
 // MARK: - Chat
 struct NSV3CommunityChatView: View {
     @EnvironmentObject private var auth: NSV3AuthSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.community.bubbleTheme") private var bubbleThemeRaw = NSV3BubbleTheme.mint.rawValue
     @AppStorage("nsv3.community.bubbleGlass") private var bubbleGlass = 0.56
     @AppStorage("nsv3.community.bubbleGlow") private var bubbleGlow = true
+    @AppStorage("nsv3.animations") private var appAnimations = true
+    @Namespace private var channelSelection
     @ObservedObject var model: NSV3CommunityModel
     let accent: Color
     let onOpenMenu: () -> Void
     let onOpenProfile: (String) -> Void
+    @State private var showDiagnostics = false
+
+    private var motionEnabled: Bool { appAnimations && !reduceMotion }
 
     private var communityDisplayName: String {
         let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2037,9 +2238,10 @@ struct NSV3CommunityChatView: View {
     }
 
     private var canSend: Bool {
-        !model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canWriteChannel = !model.chatChannel.isReadOnly || model.canWriteReadOnlyChannels
+        return !model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !model.isSending
-            && !model.chatChannel.isReadOnly
+            && canWriteChannel
     }
 
     var body: some View {
@@ -2066,13 +2268,45 @@ struct NSV3CommunityChatView: View {
         .padding(.top, 12)
         .padding(.bottom, 104)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: model.chatChannel) { _ in
+            model.sendError = nil
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            NSV3DiagnosticsSheet(accent: accent)
+        }
     }
 
     private var chatHeader: some View {
         HStack(alignment: .center, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                accent.opacity(0.72),
+                                Color(red: 0.42, green: 0.30, blue: 0.96).opacity(0.58)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image("NSV3Logo")
+                    .resizable()
+                    .scaledToFit()
+                    .padding(6)
+            }
+            .frame(width: 46, height: 46)
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
+            )
+            .shadow(color: accent.opacity(0.34), radius: 13, x: 0, y: 6)
+
             VStack(alignment: .leading, spacing: 3) {
                 Text("Chat")
-                    .font(.system(size: 32, weight: .heavy, design: .rounded))
+                    .font(.system(size: 30, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
                 HStack(spacing: 5) {
                     Text("#\(model.chatChannel.title)")
@@ -2113,6 +2347,17 @@ struct NSV3CommunityChatView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             Button {
+                showDiagnostics = true
+            } label: {
+                Image(systemName: "stethoscope")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.80))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.white.opacity(0.09)))
+            }
+            .buttonStyle(NSV3PressStyle())
+            .accessibilityLabel(NSV3CommunityText.s("Ver diagnóstico", "View diagnostics"))
+            Button {
                 Task {
                     await model.refresh(
                         session: auth.session,
@@ -2145,47 +2390,95 @@ struct NSV3CommunityChatView: View {
     }
 
     private var channelPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-                ForEach(NSV3CommunityChannel.allCases) { channel in
-                    let selected = channel == model.chatChannel
-                    Button {
-                        NSV3Haptics.light()
+        HStack(spacing: 7) {
+            ForEach(NSV3CommunityChannel.allCases) { channel in
+                let selected = channel == model.chatChannel
+                Button {
+                    guard model.chatChannel != channel else { return }
+                    NSV3Haptics.light()
+                    model.sendError = nil
+                    if motionEnabled {
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.80)) {
+                            model.chatChannel = channel
+                        }
+                    } else {
                         model.chatChannel = channel
-                    } label: {
-                        HStack(spacing: 5) {
+                    }
+                } label: {
+                    VStack(spacing: 4) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: channel.icon)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(selected ? Color.white : channel.tint)
                             if channel.isReadOnly {
                                 Image(systemName: "lock.fill")
-                                    .font(.system(size: 8, weight: .bold))
+                                    .font(.system(size: 6, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.68))
+                                    .offset(x: 8, y: -3)
                             }
-                            Text("#\(channel.title)")
-                                .font(.system(size: 11, weight: .semibold))
                         }
-                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.54))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule()
-                                .fill(
-                                    selected
-                                        ? Color(red: 0.10, green: 0.72, blue: 0.48).opacity(0.74)
-                                        : Color.white.opacity(0.055)
-                                )
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(Color.white.opacity(selected ? 0.26 : 0.09), lineWidth: 0.7)
-                        )
+                        Text(channel.title.capitalized)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.58))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
                     }
-                    .buttonStyle(NSV3PressStyle())
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .background {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .fill(.ultraThinMaterial)
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            channel.tint.opacity(selected ? 0.32 : 0.13),
+                                            Color.white.opacity(0.025)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            if selected {
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [channel.tint.opacity(0.90), accent.opacity(0.46)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .matchedGeometryEffect(id: "channelSelection", in: channelSelection)
+                            }
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: selected
+                                        ? [Color.white.opacity(0.58), channel.tint.opacity(0.32)]
+                                        : [Color.white.opacity(0.14), channel.tint.opacity(0.12)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: selected ? 0.9 : 0.7
+                            )
+                    )
+                    .shadow(color: selected ? channel.tint.opacity(0.30) : .clear, radius: 12, x: 0, y: 5)
+                    .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                 }
+                .buttonStyle(NSV3PressStyle())
+                .accessibilityLabel(channel.title)
             }
         }
-        .scrollIndicators(.hidden)
     }
 
     private var messagesArea: some View {
-        let channelMessages = model.messages(for: model.chatChannel)
+        let storedMessages = model.messages(for: model.chatChannel)
+        let channelMessages = model.chatChannel == .ideas
+            ? Array(storedMessages.reversed())
+            : storedMessages
         return ScrollView {
             LazyVStack(spacing: 2) {
                 if channelMessages.isEmpty && model.isConnecting {
@@ -2210,9 +2503,23 @@ struct NSV3CommunityChatView: View {
                 }
 
                 ForEach(Array(channelMessages.enumerated()), id: \.element.id) { index, message in
-                    messageRow(
-                        message,
-                        previous: index > 0 ? channelMessages[index - 1] : nil
+                    Group {
+                        if model.chatChannel == .ideas && message.memberID != "system" {
+                            ideaCard(message)
+                        } else {
+                            messageRow(
+                                message,
+                                previous: index > 0 ? channelMessages[index - 1] : nil
+                            )
+                        }
+                    }
+                    .transition(
+                        .asymmetric(
+                            insertion: .scale(scale: 0.86)
+                                .combined(with: .opacity)
+                                .combined(with: .offset(y: 10)),
+                            removal: .scale(scale: 0.90).combined(with: .opacity)
+                        )
                     )
                 }
             }
@@ -2222,6 +2529,104 @@ struct NSV3CommunityChatView: View {
         }
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(
+            motionEnabled ? .spring(response: 0.42, dampingFraction: 0.84) : nil,
+            value: channelMessages.map(\.id)
+        )
+    }
+
+    private func ideaCard(_ message: NSV3CommunityMessage) -> some View {
+        let mine = message.memberID == "me"
+        let member = model.member(message.memberID)
+        let author = mine ? NSV3CommunityText.s("Tú", "You") : (member?.name ?? message.fallbackName ?? "NS V3")
+        let role = member?.role ?? NSV3CommunityText.s("Miembro", "Member")
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.78, green: 0.54, blue: 1.0),
+                                    Color(red: 0.40, green: 0.30, blue: 0.96)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .offset(x: 4, y: -3)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(author)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.90))
+                        .lineLimit(1)
+                    Text("\(message.time) · \(role)")
+                        .font(.system(size: 8.8, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.44))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("IDEA")
+                    .font(.system(size: 8.5, weight: .heavy))
+                    .tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.76))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
+            }
+            Text(message.text)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.95))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: mine
+                                ? [
+                                    Color(red: 0.53, green: 0.34, blue: 0.92).opacity(0.50),
+                                    Color(red: 0.23, green: 0.18, blue: 0.58).opacity(0.28)
+                                ]
+                                : [
+                                    Color.white.opacity(0.12),
+                                    Color(red: 0.42, green: 0.30, blue: 0.84).opacity(0.10)
+                                ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.42), Color.white.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            }
+            .compositingGroup()
+            .shadow(color: Color(red: 0.52, green: 0.30, blue: 0.96).opacity(0.16), radius: 14, x: 0, y: 7)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Idea de \(author): \(message.text)")
     }
 
     @ViewBuilder
@@ -2340,7 +2745,9 @@ struct NSV3CommunityChatView: View {
 
     @ViewBuilder
     private var composer: some View {
-        if model.chatChannel.isReadOnly {
+        if model.chatChannel == .ideas {
+            ideaComposer
+        } else if model.chatChannel.isReadOnly && !model.canWriteReadOnlyChannels {
             HStack(spacing: 7) {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 10, weight: .bold))
@@ -2425,6 +2832,114 @@ struct NSV3CommunityChatView: View {
                 .accessibilityLabel(NSV3CommunityText.s("Enviar mensaje", "Send message"))
             }
         }
+    }
+
+    private var ideaComposer: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Image(systemName: "lightbulb.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 29, height: 29)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.80, green: 0.56, blue: 1.0), Color(red: 0.40, green: 0.30, blue: 0.96)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: Circle()
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(NSV3CommunityText.s("¿CUÁL ES TU IDEA?", "WHAT IS YOUR IDEA?"))
+                        .font(.system(size: 9.5, weight: .heavy))
+                        .tracking(0.9)
+                        .foregroundStyle(.white.opacity(0.86))
+                    Text(NSV3CommunityText.s("Se publica como tarjeta · 1 idea por día", "Published as a card · 1 idea per day"))
+                        .font(.system(size: 8.8, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.44))
+                }
+                Spacer(minLength: 2)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    NSV3CommunityText.s("Cuéntanos tu idea…", "Tell us your idea…"),
+                    text: $model.chatDraft,
+                    axis: .vertical
+                )
+                .lineLimit(2...4)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.white)
+                .tint(accent)
+                .textInputAutocapitalization(.sentences)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                )
+
+                Button {
+                    NSV3Haptics.light()
+                    Task { await model.sendMessage(session: auth.session) }
+                } label: {
+                    HStack(spacing: 5) {
+                        if model.isSending {
+                            NSV3GlassSpinner(
+                                size: 13,
+                                lineWidth: 1.7,
+                                tint: Color(red: 0.03, green: 0.09, blue: 0.07)
+                            )
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        Text(NSV3CommunityText.s("Publicar", "Publish"))
+                            .font(.system(size: 10.5, weight: .bold))
+                    }
+                    .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.07))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 10)
+                    .background(
+                        Capsule().fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.85, green: 0.68, blue: 1.0),
+                                    Color(red: 0.50, green: 0.36, blue: 0.98)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    )
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.54)
+                .accessibilityLabel(NSV3CommunityText.s("Publicar idea", "Publish idea"))
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                .fill(.ultraThinMaterial)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.30), Color(red: 0.58, green: 0.38, blue: 0.98).opacity(0.22)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
+        .shadow(color: Color(red: 0.47, green: 0.28, blue: 0.92).opacity(0.18), radius: 16, x: 0, y: 8)
     }
 }
 
@@ -3826,14 +4341,316 @@ struct NSV3LockScreenTextView: View {
 }
 
 // MARK: - Public profile
+struct NSV3CommunityProfileGuideSheet: View {
+    @EnvironmentObject private var auth: NSV3AuthSession
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var model: NSV3CommunityModel
+    let accent: Color
+    let onComplete: () -> Void
+
+    @AppStorage("nsv3.profileName") private var profileName = ""
+    @AppStorage("nsv3.avatarRevision") private var avatarRevision = 0.0
+    @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
+    @State private var name = ""
+    @State private var avatarItem: PhotosPickerItem?
+    @State private var bannerItem: PhotosPickerItem?
+    @State private var pickedAvatar: Data?
+    @State private var pickedBanner: Data?
+    @State private var busy = false
+    @State private var errorMessage: String?
+
+    private var previewAvatarData: Data? {
+        pickedAvatar ?? NSV3ProfileStore.avatarData()
+    }
+
+    private var previewBannerData: Data? {
+        pickedBanner ?? NSV3ProfileStore.bannerData()
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NSV3LiquidSheetBackground(accent: accent)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(NSV3CommunityText.s("TU PERFIL DE COMUNIDAD", "YOUR COMMUNITY PROFILE"))
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(1.2)
+                                .foregroundStyle(accent)
+                            Text(NSV3CommunityText.s("Que te conozcan", "Let people know you"))
+                                .font(.system(size: 31, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text(NSV3CommunityText.s(
+                                "Elige tu nombre, tu foto y tu banner. Puedes usar los valores actuales y cambiarlos después.",
+                                "Choose your name, photo and banner. You can keep the current values and change them later."
+                            ))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.60))
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        bannerPicker
+                        avatarPicker
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(NSV3CommunityText.s("NOMBRE VISIBLE", "DISPLAY NAME"))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .tracking(1.1)
+                                .foregroundStyle(.white.opacity(0.46))
+                            TextField(NSV3CommunityText.s("Tu nombre", "Your name"), text: $name)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .tint(accent)
+                                .textInputAutocapitalization(.words)
+                                .autocorrectionDisabled()
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                        .fill(Color.white.opacity(0.065))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.7)
+                                )
+                            Text(NSV3CommunityText.s(
+                                "Los nombres oficiales y las variantes parecidas están reservados en la comunidad.",
+                                "Official names and similar variants are reserved in the community."
+                            ))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.42))
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(NSV3Theme.alertRed)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Button {
+                            saveAndContinue()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if busy {
+                                    ProgressView()
+                                        .tint(.white)
+                                } else {
+                                    Image(systemName: "checkmark.circle.fill")
+                                }
+                                Text(NSV3CommunityText.s("Guardar y entrar", "Save and continue"))
+                            }
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(
+                                LinearGradient(
+                                    colors: [accent.opacity(0.86), Color(red: 0.39, green: 0.30, blue: 0.95).opacity(0.72)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                in: Capsule()
+                            )
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.30), lineWidth: 0.8))
+                        }
+                        .buttonStyle(NSV3PressStyle())
+                        .disabled(busy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        Button {
+                            useDefaults()
+                        } label: {
+                            Text(NSV3CommunityText.s("Entrar con los valores por defecto", "Continue with defaults"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                        }
+                        .buttonStyle(NSV3PressStyle())
+                        .disabled(busy)
+                    }
+                    .padding(20)
+                    .padding(.bottom, 24)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(NSV3CommunityText.s("Más tarde", "Later")) { useDefaults() }
+                        .disabled(busy)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .nsv3GlassPresentation()
+        .interactiveDismissDisabled()
+        .onAppear {
+            if name.isEmpty {
+                name = model.ownDisplayName
+            }
+        }
+        .onChange(of: avatarItem) { item in
+            guard let item else { return }
+            Task { @MainActor in
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   UIImage(data: data) != nil {
+                    pickedAvatar = data
+                }
+                avatarItem = nil
+            }
+        }
+        .onChange(of: bannerItem) { item in
+            guard let item else { return }
+            Task { @MainActor in
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   UIImage(data: data) != nil {
+                    pickedBanner = data
+                }
+                bannerItem = nil
+            }
+        }
+    }
+
+    private var bannerPicker: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(NSV3CommunityText.s("BANNER", "BANNER"))
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(1.1)
+                .foregroundStyle(.white.opacity(0.46))
+            ZStack(alignment: .topTrailing) {
+                NSV3BannerArt(
+                    imageData: previewBannerData,
+                    colors: [accent, Color(red: 0.32, green: 0.36, blue: 0.96)],
+                    height: 136,
+                    cornerRadius: 24
+                )
+                PhotosPicker(selection: $bannerItem, matching: .images) {
+                    Label(
+                        previewBannerData == nil
+                            ? NSV3CommunityText.s("Elegir banner", "Choose banner")
+                            : NSV3CommunityText.s("Cambiar banner", "Change banner"),
+                        systemImage: "photo.fill"
+                    )
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 0.7))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .padding(10)
+            }
+        }
+    }
+
+    private var avatarPicker: some View {
+        HStack(spacing: 12) {
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let data = previewAvatarData, let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        NSV3ProfileAvatar(size: 68)
+                    }
+                }
+                .frame(width: 68, height: 68)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.60), lineWidth: 1.3))
+                .shadow(color: accent.opacity(0.34), radius: 12, x: 0, y: 5)
+                PhotosPicker(selection: $avatarItem, matching: .images) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 27, height: 27)
+                        .background(accent, in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.52), lineWidth: 0.7))
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(NSV3CommunityText.s("FOTO DE PERFIL", "PROFILE PHOTO"))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.white.opacity(0.46))
+                Text(NSV3CommunityText.s("Toca la cámara para cambiarla.", "Tap the camera to change it."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.60))
+            }
+        }
+    }
+
+    private func saveAndContinue() {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = NSV3CommunityText.s("Escribe un nombre para continuar.", "Enter a name to continue.")
+            return
+        }
+        busy = true
+        errorMessage = nil
+        Task { @MainActor in
+            if trimmed != model.ownDisplayName {
+                if let message = await model.updateDisplayName(session: auth.session, displayName: trimmed) {
+                    errorMessage = message
+                    busy = false
+                    return
+                }
+            }
+            do {
+                if let pickedAvatar {
+                    try NSV3ProfileStore.saveAvatar(pickedAvatar)
+                    avatarRevision = Date().timeIntervalSince1970
+                }
+                if let pickedBanner {
+                    try NSV3ProfileStore.saveBanner(pickedBanner)
+                    bannerRevision = Date().timeIntervalSince1970
+                }
+            } catch {
+                errorMessage = NSV3CommunityText.s(
+                    "No se pudieron guardar tus imágenes. Inténtalo de nuevo.",
+                    "Your images could not be saved. Try again."
+                )
+                busy = false
+                return
+            }
+            profileName = trimmed
+            busy = false
+            onComplete()
+            dismiss()
+        }
+    }
+
+    private func useDefaults() {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            name = model.ownDisplayName
+        }
+        profileName = name
+        onComplete()
+        dismiss()
+    }
+}
+
 struct NSV3CommunityProfileSheet: View {
     let memberID: String
     let remoteMember: NSV3CommunityMember?
     var accent: Color = NSV3Theme.activeGreen
+    var viewerRole: String = "member"
+    var onSetRole: ((String) async -> String?)? = nil
     var onBubbleSettings: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.verified") private var discordVerified = false
+    @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
+    @State private var effectiveRole = "member"
+    @State private var roleBusy = false
+    @State private var roleError: String?
 
     private var isMe: Bool { memberID == "me" }
 
@@ -3848,10 +4665,11 @@ struct NSV3CommunityProfileSheet: View {
     }
 
     private var role: String {
-        if isMe {
-            return member.role
+        switch effectiveRole {
+        case "founder": return NSV3CommunityText.s("Creador", "Founder")
+        case "moderator": return NSV3CommunityText.s("Moderador", "Moderator")
+        default: return NSV3CommunityText.s("Miembro", "Member")
         }
-        return member.role
     }
 
     private var bannerColors: [Color] {
@@ -3898,19 +4716,13 @@ struct NSV3CommunityProfileSheet: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     ZStack(alignment: .bottomLeading) {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: bannerColors,
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(height: 112)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
-                            )
+                        NSV3BannerArt(
+                            imageData: isMe ? NSV3ProfileStore.bannerData() : nil,
+                            colors: bannerColors,
+                            height: 112,
+                            cornerRadius: 24
+                        )
+                        .id(bannerRevision)
                         NSV3CommunityAvatar(memberID: memberID, size: 76, member: member)
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.72), lineWidth: 1.5))
                             .shadow(color: .black.opacity(0.30), radius: 13, x: 0, y: 7)
@@ -3965,6 +4777,40 @@ struct NSV3CommunityProfileSheet: View {
                 }
                 .nsv3Glass(radius: 24)
 
+                if !isMe, viewerRole == "founder" {
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "person.badge.key.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(NSV3CommunityText.s("ROL EN LA COMUNIDAD", "COMMUNITY ROLE"))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .tracking(1.05)
+                        }
+                        .foregroundStyle(.white.opacity(0.50))
+                        HStack(spacing: 7) {
+                            roleButton("member", title: NSV3CommunityText.s("Miembro", "Member"))
+                            roleButton("moderator", title: NSV3CommunityText.s("Moderador", "Moderator"))
+                            roleButton("founder", title: NSV3CommunityText.s("Creador", "Founder"))
+                        }
+                        if let roleError {
+                            Text(roleError)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(NSV3Theme.alertRed)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color.white.opacity(0.045))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+                    )
+                }
+
                 if isMe, let onBubbleSettings {
                     Button {
                         dismiss()
@@ -4014,6 +4860,52 @@ struct NSV3CommunityProfileSheet: View {
         .presentationDetents([.fraction(0.78)])
         .presentationDragIndicator(.visible)
         .nsv3GlassPresentation()
+        .onAppear {
+            effectiveRole = member.rawRole
+        }
+    }
+
+    private func roleButton(_ raw: String, title: String) -> some View {
+        let selected = effectiveRole == raw
+        return Button {
+            guard !roleBusy, !selected else { return }
+            roleBusy = true
+            roleError = nil
+            Task { @MainActor in
+                if let onSetRole, let error = await onSetRole(raw) {
+                    roleError = error
+                } else if onSetRole != nil {
+                    effectiveRole = raw
+                    NSV3Haptics.success()
+                }
+                roleBusy = false
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(selected ? Color.white : Color.white.opacity(0.62))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(
+                    Capsule().fill(
+                        selected
+                            ? AnyShapeStyle(
+                                LinearGradient(
+                                    colors: [accent.opacity(0.80), accent.opacity(0.38)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            : AnyShapeStyle(Color.white.opacity(0.055))
+                    )
+                )
+                .overlay(
+                    Capsule().strokeBorder(Color.white.opacity(selected ? 0.30 : 0.09), lineWidth: 0.7)
+                )
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(roleBusy)
+        .accessibilityLabel(title)
     }
 
     private func statBox(value: String, label: String) -> some View {
@@ -4038,6 +4930,7 @@ struct NSV3CommunityProfileSheet: View {
 // MARK: - Home mini player
 struct NSV3HomeMiniPlayer: View {
     @EnvironmentObject private var music: NSV3MusicPlayer
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let accent: Color
     let onOpenMusic: () -> Void
 
@@ -4090,7 +4983,13 @@ struct NSV3HomeMiniPlayer: View {
 
             Button {
                 NSV3Haptics.light()
-                music.togglePlayback()
+                if reduceMotion {
+                    music.togglePlayback()
+                } else {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                        music.togglePlayback()
+                    }
+                }
             } label: {
                 ZStack {
                     Circle()
@@ -4107,6 +5006,8 @@ struct NSV3HomeMiniPlayer: View {
                         Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 12, weight: .bold))
                             .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.07))
+                            .id(music.isPlaying)
+                            .transition(.scale(scale: 0.72).combined(with: .opacity))
                     }
                 }
                 .frame(width: 34, height: 34)
@@ -4123,19 +5024,43 @@ struct NSV3HomeMiniPlayer: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .background(
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.045, green: 0.060, blue: 0.110).opacity(0.96),
-                            Color(red: 0.035, green: 0.047, blue: 0.085).opacity(0.88)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+            ZStack {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                accent.opacity(0.22),
+                                Color.white.opacity(0.045),
+                                Color(red: 0.30, green: 0.20, blue: 0.78).opacity(0.16)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
-                )
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.30), radius: 14, x: 0, y: 8)
+                Capsule()
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.18), Color.clear],
+                            center: .topLeading,
+                            startRadius: 0,
+                            endRadius: 140
+                        )
+                    )
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.52), accent.opacity(0.28), Color.white.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            }
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.28), radius: 16, x: 0, y: 8)
+            .shadow(color: accent.opacity(0.16), radius: 18, x: 0, y: 3)
         )
         .overlay(alignment: .bottom) {
             GeometryReader { proxy in

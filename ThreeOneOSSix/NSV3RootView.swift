@@ -1017,6 +1017,10 @@ enum NSV3ProfileStore {
         directoryURL?.appendingPathComponent("avatar-source.data")
     }
 
+    static var bannerURL: URL? {
+        directoryURL?.appendingPathComponent("banner.data")
+    }
+
     static func avatarData() -> Data? {
         guard let url = avatarURL else { return nil }
         return try? Data(contentsOf: url)
@@ -1024,6 +1028,11 @@ enum NSV3ProfileStore {
 
     static func avatarSourceData() -> Data? {
         guard let url = avatarSourceURL else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func bannerData() -> Data? {
+        guard let url = bannerURL else { return nil }
         return try? Data(contentsOf: url)
     }
 
@@ -1055,6 +1064,37 @@ enum NSV3ProfileStore {
         UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
         UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.avatarRevision")
+    }
+
+    static func saveBanner(_ data: Data) throws {
+        guard let url = bannerURL,
+              let source = UIImage(data: data) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        // Keep a crisp but bounded local banner: 1400 px wide JPEG.
+        let targetWidth = min(source.size.width, 1400)
+        let scale = targetWidth / max(source.size.width, 1)
+        let targetSize = CGSize(
+            width: max(1, targetWidth),
+            height: max(1, source.size.height * scale)
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let rendered = renderer.image { _ in
+            source.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        guard let jpeg = rendered.jpegData(compressionQuality: 0.82) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try writeAvatarFile(jpeg, to: url)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.bannerRevision")
+    }
+
+    static func resetBanner() {
+        if let url = bannerURL { try? FileManager.default.removeItem(at: url) }
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.bannerRevision")
     }
 
     static func resetAvatar() {
@@ -1682,7 +1722,7 @@ struct NSV3RootView: View {
                     case .compatibility:
                         NSV3CompatibilityView(accent: accent)
                     case .settings:
-                        NSV3SettingsView(accent: accent)
+                    NSV3SettingsView(accent: accent, communityModel: communityModel)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2960,7 +3000,6 @@ struct NSV3CompatibilityView: View {
     @State private var appeared = false
     @State private var pulse = false
     @State private var showSandboxDiagnostics = false
-    @State private var showUniversalDiagnostics = false
 
     private let versions: [NSV3Version] = [
         NSV3Version(id: "iOS 17.0 – 18.7.1", detail: "Kernel · A10 no permitido en iOS 17", method: "kernel"),
@@ -3035,9 +3074,6 @@ struct NSV3CompatibilityView: View {
                     }
             }
             .environment(\.appLanguage, language)
-        }
-        .sheet(isPresented: $showUniversalDiagnostics) {
-            NSV3DiagnosticsSheet(accent: accent)
         }
     }
 
@@ -3203,14 +3239,6 @@ struct NSV3CompatibilityView: View {
                 .font(.system(size: 9.5))
                 .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.84).opacity(0.78))
                 .fixedSize(horizontal: false, vertical: true)
-            Button {
-                showUniversalDiagnostics = true
-            } label: {
-                Label("Diagnóstico universal: ver y copiar el registro", systemImage: "doc.on.doc")
-                    .font(.system(size: 10.5, weight: .semibold))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color(red: 0.70, green: 0.92, blue: 1.0))
             if SandboxAccess.backend == .hotd0g {
                 Button {
                     showSandboxDiagnostics = true
@@ -3258,6 +3286,7 @@ enum NSV3Developers {
 
 struct NSV3SettingsView: View {
     let accent: Color
+    @ObservedObject var communityModel: NSV3CommunityModel
     @EnvironmentObject private var auth: NSV3AuthSession
     @EnvironmentObject private var notifications: NSV3NotificationPresenter
     @AppStorage("nsv3.accent") private var accentIndex = 0
@@ -3281,8 +3310,10 @@ struct NSV3SettingsView: View {
     @State private var showBackgroundPicker = false
     @AppStorage("nsv3.mediaRevision") private var mediaRevision = 0
     @AppStorage("nsv3.avatarRevision") private var avatarRevision = 0.0
+    @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
     @State private var showDiscordLink = false
-    @State private var showDiagnostics = false
+    @State private var selectedBannerItem: PhotosPickerItem?
+    @State private var bannerError: String?
     @State private var discordDraft = ""
     @State private var discordBusy = false
     @State private var discordMessage = ""
@@ -3314,8 +3345,6 @@ struct NSV3SettingsView: View {
                 animationsRow
                 glassRow
                 backgroundSection
-                sectionLabel("SOPORTE", trailing: "REGISTRO")
-                diagnosticsRow
                 sectionLabel("INICIO DE SESIÓN", trailing: "LOGIN")
                 loginImageRow
                 autoLoginRow
@@ -3390,9 +3419,6 @@ struct NSV3SettingsView: View {
             .presentationDetents([.medium])
             .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showDiagnostics) {
-            NSV3DiagnosticsSheet(accent: accent)
-        }
         .sheet(isPresented: $showBackgroundPicker) {
             NSV3BackgroundPickerSheet(accent: accent)
                 .environmentObject(auth)
@@ -3400,7 +3426,7 @@ struct NSV3SettingsView: View {
         .alert("Tu nombre", isPresented: $showNameEditor) {
             TextField("YourName", text: $draftName)
             Button("Guardar") {
-                profileName = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                saveProfileName(draftName)
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
@@ -3415,6 +3441,31 @@ struct NSV3SettingsView: View {
             Button("Cancelar", role: .cancel) {}
         } message: {
             Text("Pega el ID de tu cuenta. Se mostrarán tu nombre y tu foto; si eres el propietario saldrá tu verificado.")
+        }
+        .onChange(of: selectedBannerItem) { item in
+            guard let item else { return }
+            Task { @MainActor in
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      UIImage(data: data) != nil else {
+                    bannerError = "Elige una imagen válida para el banner."
+                    selectedBannerItem = nil
+                    return
+                }
+                do {
+                    try NSV3ProfileStore.saveBanner(data)
+                    bannerError = nil
+                    bannerRevision = Date().timeIntervalSince1970
+                    NSV3Haptics.success()
+                    notifications.show(
+                        title: "Banner actualizado",
+                        message: "Ya se ve en tu perfil y en esta tarjeta.",
+                        style: .success
+                    )
+                } catch {
+                    bannerError = "No se pudo guardar el banner."
+                }
+                selectedBannerItem = nil
+            }
         }
         .onChange(of: selectedPhotoItem) { item in
             guard let item else { return }
@@ -3543,37 +3594,6 @@ struct NSV3SettingsView: View {
             avatarCropApplied = false
             avatarCropError = nil
         }
-    }
-
-    private var diagnosticsRow: some View {
-        Button {
-            showDiagnostics = true
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "stethoscope")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 34, height: 34)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Diagnóstico y registro")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Text("Ver y copiar el informe si algo falla")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.52))
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.36))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(NSV3PressStyle())
-        .nsv3Glass(radius: 21)
     }
 
     private var autoLoginRow: some View {
@@ -3752,6 +3772,7 @@ struct NSV3SettingsView: View {
 
     private var accountCard: some View {
         VStack(alignment: .leading, spacing: 11) {
+            bannerEditor
             HStack(spacing: 12) {
                 ZStack(alignment: .bottomTrailing) {
                     NSV3ProfileAvatar(size: 64)
@@ -3800,6 +3821,13 @@ struct NSV3SettingsView: View {
                             .foregroundStyle(.white)
                             .lineLimit(1)
                             .minimumScaleFactor(0.65)
+                        Text(communityRoleLabel)
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(accent.opacity(0.13)))
+                            .overlay(Capsule().strokeBorder(accent.opacity(0.25), lineWidth: 0.6))
                         if isVerifiedDiscord {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 13, weight: .bold))
@@ -3839,6 +3867,20 @@ struct NSV3SettingsView: View {
             Rectangle()
                 .fill(Color.white.opacity(0.12))
                 .frame(height: 1)
+            HStack(spacing: 8) {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text("Comunidad · \(communityRoleLabel)")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                Spacer(minLength: 4)
+                Text("\(communityModel.ownMessagesCount) mensajes · \(communityModel.ownGuidesCount) guías")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.44))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
             HStack(spacing: 7) {
                 Text("KEY GUARDADA")
                     .font(.system(size: 9, weight: .semibold))
@@ -3966,6 +4008,84 @@ struct NSV3SettingsView: View {
                 .buttonStyle(NSV3PressStyle())
                 .disabled(discordAuth.isBusy)
             }
+            if discordAuth.profile?.bannerURL != nil {
+                Button {
+                    Task { @MainActor in
+                        if await discordAuth.reapplyBanner() {
+                            bannerRevision = Date().timeIntervalSince1970
+                            NSV3Haptics.success()
+                            notifications.show(
+                                title: "Banner de Discord aplicado",
+                                message: "Se mantiene el que elijas; puedes cambiarlo o quitarlo cuando quieras.",
+                                style: .success
+                            )
+                        } else if let error = discordAuth.errorMessage {
+                            notifications.show(
+                                title: "No se pudo usar el banner de Discord",
+                                message: error,
+                                style: .info
+                            )
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        if discordAuth.isBusy {
+                            NSV3GlassSpinner(size: 13, lineWidth: 1.7)
+                        } else {
+                            Image(systemName: "photo.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text("Usar mi banner de Discord")
+                        Spacer(minLength: 4)
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(discordAuth.isBusy)
+            }
+            if let discordBio = discordAuth.profile?.bio,
+               !discordBio.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    Task { @MainActor in
+                        if let message = await communityModel.updateBio(
+                            session: auth.session,
+                            bio: String(discordBio.prefix(240))
+                        ) {
+                            notifications.show(
+                                title: "No se pudo usar la biografía de Discord",
+                                message: message,
+                                style: .info
+                            )
+                        } else {
+                            NSV3Haptics.success()
+                            notifications.show(
+                                title: "Biografía de Discord aplicada",
+                                message: "Puedes cambiar el banner o la foto sin modificar esta biografía.",
+                                style: .success
+                            )
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "text.quote")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Usar mi biografía de Discord")
+                        Spacer(minLength: 4)
+                    }
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
             if let error = discordAuth.errorMessage, !error.isEmpty {
                 Text(error)
                     .font(.system(size: 9.5))
@@ -3975,6 +4095,101 @@ struct NSV3SettingsView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .nsv3Glass(radius: 27)
+    }
+
+    private var communityRoleLabel: String {
+        switch communityModel.ownRole {
+        case "founder": return "Creador"
+        case "moderator": return "Moderador"
+        default: return "Miembro"
+        }
+    }
+
+    private func saveProfileName(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            notifications.show(
+                title: "Nombre vacío",
+                message: "Escribe un nombre para tu perfil.",
+                style: .info
+            )
+            return
+        }
+        let previous = profileName
+        profileName = trimmed
+        guard trimmed != communityModel.ownDisplayName else { return }
+        Task { @MainActor in
+            if let message = await communityModel.updateDisplayName(
+                session: auth.session,
+                displayName: trimmed
+            ) {
+                profileName = previous
+                notifications.show(
+                    title: "No se pudo cambiar el nombre",
+                    message: message,
+                    style: .info
+                )
+            } else {
+                NSV3Haptics.success()
+                notifications.show(
+                    title: "Nombre actualizado",
+                    message: "Tu nombre de Comunidad ya está guardado.",
+                    style: .success
+                )
+            }
+        }
+    }
+
+    private var bannerEditor: some View {
+        let data = NSV3ProfileStore.bannerData()
+        return VStack(alignment: .leading, spacing: 5) {
+            ZStack(alignment: .topTrailing) {
+                NSV3BannerArt(
+                    imageData: data,
+                    colors: [accent, Color(red: 0.36, green: 0.33, blue: 0.96)],
+                    height: 114,
+                    cornerRadius: 22
+                )
+                .id(bannerRevision)
+                HStack(spacing: 5) {
+                    PhotosPicker(selection: $selectedBannerItem, matching: .images) {
+                        Label(
+                            data == nil ? "Poner banner" : "Cambiar banner",
+                            systemImage: "photo.fill"
+                        )
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    if data != nil {
+                        Button {
+                            NSV3ProfileStore.resetBanner()
+                            bannerRevision = Date().timeIntervalSince1970
+                            NSV3Haptics.light()
+                        } label: {
+                            Image(systemName: "trash.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.84))
+                                .frame(width: 28, height: 28)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+                        }
+                        .buttonStyle(NSV3PressStyle())
+                        .accessibilityLabel("Quitar banner")
+                    }
+                }
+                .padding(9)
+            }
+            if let bannerError {
+                Text(bannerError)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(NSV3Theme.warm)
+            }
+        }
     }
 
     private var remainingLine: String {
@@ -5114,10 +5329,14 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.51"
-    static let build = 51
+    static let version = "3.52"
+    static let build = 52
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
+        "Comunidad v52: alta guiada de perfil con nombre, foto y banner. El banner se ve en tu perfil y en Ajustes; también puedes importar el banner de tu cuenta de Discord cuando esté disponible.",
+        "Nombres controlados desde Supabase: cada nombre tiene una identidad normalizada única y se bloquean variantes parecidas a cuentas oficiales (por ejemplo naky, nkay o n4k7). Los fundadores pueden asignar roles desde el perfil de cada miembro.",
+        "Chat renovado: cuatro canales grandes con iconos y colores propios, Ideas en tarjetas con una idea por día y burbujas con animaciones al aparecer. El mini reproductor de Inicio ahora usa Liquid Glass.",
+        "El diagnóstico general ya no está siempre visible: aparece únicamente cuando hay un error. La tarjeta de Ajustes muestra banner, rol, actividad de Comunidad, licencia, dispositivo y Discord.",
         "Corrige los parches después de borrar y reinstalar Free Fire: NS V3 ya no reutiliza el contenedor antiguo que LaunchServices conserva. Comprueba que la carpeta del juego siga existiendo, descarta rutas fantasma y busca el contenedor actual antes de aplicar. Evita el error «File Documents doesn't exist» y el grant -6.",
         "Diagnóstico universal: en Ajustes, Compatibilidad y al fallar un parche se puede ver y copiar un informe con versión de iOS, dispositivo, backend, App Group, firma, últimos accesos y el motivo real del fallo. Funciona en todos los iOS, no solo en hotd0g.",
         "Comunidad abre directamente en Resumen, rediseñado con vidrio líquido y accesos rápidos en mosaico. El menú lateral, los perfiles y las hojas usan cristal más transparente, bordes finos y esquinas amplias.",
