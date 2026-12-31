@@ -2332,7 +2332,7 @@ struct NSV3CommunityBlockedToolSheet: View {
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.74))
                         .fixedSize(horizontal: false, vertical: true)
-                    if !SandboxAccess.systemGroupWritable {
+                    if SandboxAccess.backend != .unsupported, !SandboxAccess.systemGroupWritable {
                         Text(NSV3CommunityText.s(
                             "Tu iPhone está en iOS \(AppInfo.osVersion) con \(SandboxAccess.backend.displayName). Ese acceso solo llega a contenedores de apps.",
                             "Your iPhone runs iOS \(AppInfo.osVersion) with \(SandboxAccess.backend.displayName). That access only reaches app containers."
@@ -2436,18 +2436,40 @@ struct NSV3CommunityToolHost: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            destination
-                .navigationTitle(tool.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(NSV3CommunityText.s("Cerrar", "Close")) {
+        Group {
+            if tool.id == "wallpapers" {
+                WallpaperLabView()
+                    .safeAreaInset(edge: .bottom) {
+                        Button {
                             dismiss()
+                        } label: {
+                            Label(NSV3CommunityText.s("Cerrar", "Close"), systemImage: "xmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+                                .background(Capsule().fill(Color.white.opacity(0.10)))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
                         }
-                        .font(.system(size: 13, weight: .semibold))
+                        .buttonStyle(NSV3PressStyle())
+                        .padding(.vertical, 7)
+                        .padding(.horizontal, 20)
                     }
-                }
+            } else {
+                NavigationStack {
+                    destination
+                        .navigationTitle(tool.name)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(NSV3CommunityText.s("Cerrar", "Close")) {
+                                    dismiss()
+                                }
+                                .font(.system(size: 13, weight: .semibold))
+                            }
+                        }
+                    }
+            }
         }
         .preferredColorScheme(.dark)
     }
