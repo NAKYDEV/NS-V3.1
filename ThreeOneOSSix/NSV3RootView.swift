@@ -1174,6 +1174,10 @@ enum NSV3ProfileStore {
         directoryURL?.appendingPathComponent("banner.data")
     }
 
+    static var bannerAnimatedURL: URL? {
+        directoryURL?.appendingPathComponent("banner.gif")
+    }
+
     static func avatarData() -> Data? {
         guard let url = avatarURL else { return nil }
         return try? Data(contentsOf: url)
@@ -1187,6 +1191,15 @@ enum NSV3ProfileStore {
     static func bannerData() -> Data? {
         guard let url = bannerURL else { return nil }
         return try? Data(contentsOf: url)
+    }
+
+    static func bannerAnimatedData() -> Data? {
+        guard let url = bannerAnimatedURL else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func hasBanner() -> Bool {
+        bannerData() != nil || bannerAnimatedData() != nil
     }
 
     private static func writeAvatarFile(_ data: Data, to url: URL) throws {
@@ -1224,6 +1237,17 @@ enum NSV3ProfileStore {
               let source = UIImage(data: data) else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.assetId")
+        UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.userCleared")
+        if NSV3GIFLoader.isAnimated(data: data), let animatedURL = bannerAnimatedURL {
+            if let staticURL = bannerURL { try? FileManager.default.removeItem(at: staticURL) }
+            try writeAvatarFile(data, to: animatedURL)
+            UserDefaults.standard.set(1.0, forKey: "nsv3.profileBanner.zoom")
+            UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetX")
+            UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetY")
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.bannerRevision")
+            return
+        }
         // Keep a crisp but bounded local banner: 1400 px wide JPEG.
         let targetWidth = min(source.size.width, 1400)
         let scale = targetWidth / max(source.size.width, 1)
@@ -1242,8 +1266,9 @@ enum NSV3ProfileStore {
             throw CocoaError(.fileWriteUnknown)
         }
         try writeAvatarFile(jpeg, to: url)
-        UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.assetId")
-        UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.userCleared")
+        if let animatedURL = bannerAnimatedURL {
+            try? FileManager.default.removeItem(at: animatedURL)
+        }
         UserDefaults.standard.set(1.0, forKey: "nsv3.profileBanner.zoom")
         UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetX")
         UserDefaults.standard.set(0.0, forKey: "nsv3.profileBanner.offsetY")
@@ -1252,6 +1277,7 @@ enum NSV3ProfileStore {
 
     static func resetBanner() {
         if let url = bannerURL { try? FileManager.default.removeItem(at: url) }
+        if let animatedURL = bannerAnimatedURL { try? FileManager.default.removeItem(at: animatedURL) }
         UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.assetId")
         UserDefaults.standard.set(true, forKey: "nsv3.profileBanner.userCleared")
         UserDefaults.standard.set(1.0, forKey: "nsv3.profileBanner.zoom")
@@ -5731,23 +5757,16 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.55"
-    static let build = 55
+    static let version = "3.56"
+    static let build = 56
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let updateNotes: [String] = [
-        "Tu avatar y tu banner se guardan ahora en tu perfil. Los demás ven tu foto y tu banner con el mismo encuadre cuando abren tu perfil.",
-        "El color, la intensidad y el brillo de tus burbujas también se guardan en tu perfil. En el chat, cada miembro muestra sus mensajes con el estilo que eligió.",
-        "Los avatares de los demás aparecen en el chat y en su perfil. Si alguien no tiene foto, se mantienen sus iniciales.",
-        "El fondo de la app sigue siendo independiente del banner principal y del banner de perfil."
+        "El teclado del chat se cierra al enviar y al cambiar de canal; también se oculta al arrastrar hacia abajo.",
+        "El chat baja automáticamente al último mensaje al abrirlo, al escribir y al enviar.",
+        "Los banners animados de tu cuenta conectada se conservan como GIF con movimiento en tu perfil y se sincronizan para los demás.",
+        "Al volver a usar tu foto o banner de la cuenta conectada se consulta primero su perfil actualizado."
     ]
-    static let newFeatures: [String] = [
-        "Agregada la función para guardar tu avatar en tu perfil y mostrarlo a los demás.",
-        "Agregada la función para guardar tu banner y su encuadre en tu perfil.",
-        "Agregada la función para mostrar el avatar y el banner de cada miembro.",
-        "Agregada la función para mostrar el estilo de burbujas de cada miembro.",
-        "Agregada la función para ver el Mural de actualizaciones.",
-        "Agregada la función para ver las funciones nuevas por separado."
-    ]
+    static let newFeatures: [String] = []
 }
 
 struct NSV3UpdateNotice: Equatable {
@@ -5997,7 +6016,7 @@ struct NSV3HomeView: View {
 
     private var stories: [NSV3HomeStory] {
         if let notice = updateCenter.notice {
-            return [
+            var items: [NSV3HomeStory] = [
                 NSV3HomeStory(
                     id: "updates",
                     icon: "arrow.down.circle.fill",
@@ -6010,11 +6029,12 @@ struct NSV3HomeView: View {
                     actionURL: notice.url,
                     highlight: true
                 ),
-                recordatorioStory,
-                nuevasFuncionesStory
+                recordatorioStory
             ]
+            if !NSV3Release.newFeatures.isEmpty { items.append(nuevasFuncionesStory) }
+            return items
         }
-        return [
+        var items: [NSV3HomeStory] = [
             NSV3HomeStory(
                 id: "updates",
                 icon: "arrow.down.circle.fill",
@@ -6027,9 +6047,10 @@ struct NSV3HomeView: View {
                 actionURL: nil,
                 highlight: false
             ),
-            recordatorioStory,
-            nuevasFuncionesStory
+            recordatorioStory
         ]
+        if !NSV3Release.newFeatures.isEmpty { items.append(nuevasFuncionesStory) }
+        return items
     }
 
     private var recordatorioStory: NSV3HomeStory {

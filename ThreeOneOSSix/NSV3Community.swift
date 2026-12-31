@@ -114,6 +114,12 @@ struct NSV3ProfileBannerView: View {
         return NSV3GIFLoader.animatedImage(data: data) ?? UIImage(data: data)
     }
 
+    private var localAnimatedURL: URL? {
+        guard assetID.isEmpty, let url = NSV3ProfileStore.bannerAnimatedURL,
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     private var assetAspectRatio: CGFloat? {
         guard let url = assetURL,
               let image = UIImage(contentsOfFile: url.path),
@@ -132,6 +138,14 @@ struct NSV3ProfileBannerView: View {
                 if let url = assetURL {
                     NSV3GIFBackgroundView(url: url, animated: animations && !reduceMotion)
                         .frame(width: proxy.size.width, height: proxy.size.height)
+                } else if let url = localAnimatedURL {
+                    NSV3GIFBackgroundView(url: url, animated: animations && !reduceMotion)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(CGFloat(bannerZoom))
+                        .offset(
+                            x: CGFloat(bannerOffsetX) * proxy.size.width,
+                            y: CGFloat(bannerOffsetY) * proxy.size.height
+                        )
                 } else if let image = localImage {
                     Image(uiImage: image)
                         .resizable()
@@ -210,6 +224,7 @@ struct NSV3CommunityMemberBannerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("nsv3.animations") private var animations = true
     @State private var assetURL: URL?
+    @State private var remoteAnimatedURL: URL?
     @State private var remoteImage: UIImage?
 
     private var desiredHeight: CGFloat {
@@ -240,6 +255,14 @@ struct NSV3CommunityMemberBannerView: View {
                 if let url = assetURL {
                     NSV3GIFBackgroundView(url: url, animated: animations && !reduceMotion)
                         .frame(width: proxy.size.width, height: proxy.size.height)
+                } else if let url = remoteAnimatedURL {
+                    NSV3GIFBackgroundView(url: url, animated: animations && !reduceMotion)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(CGFloat(min(max(member.bannerZoom, 1), 2.6)))
+                        .offset(
+                            x: CGFloat(min(max(member.bannerOffsetX, -0.8), 0.8)) * proxy.size.width,
+                            y: CGFloat(min(max(member.bannerOffsetY, -0.8), 0.8)) * proxy.size.height
+                        )
                 } else if let image = remoteImage {
                     Image(uiImage: image)
                         .resizable()
@@ -301,6 +324,7 @@ struct NSV3CommunityMemberBannerView: View {
             .shadow(color: .black.opacity(0.22), radius: 15, x: 0, y: 8)
             .task(id: "\(member.bannerAssetId)|\(member.bannerURL)") {
                 assetURL = nil
+                remoteAnimatedURL = nil
                 remoteImage = nil
                 if !member.bannerAssetId.isEmpty,
                    let info = NSV3Banners.entries.first(where: { $0.id == member.bannerAssetId }),
@@ -318,6 +342,28 @@ struct NSV3CommunityMemberBannerView: View {
                 }
                 guard !member.bannerURL.isEmpty,
                       let url = URL(string: member.bannerURL) else { return }
+                if url.pathExtension.lowercased() == "gif" {
+                    var request = URLRequest(url: url)
+                    request.timeoutInterval = 15
+                    request.cachePolicy = .returnCacheDataElseLoad
+                    guard let (data, response) = try? await URLSession.shared.data(for: request),
+                          (response as? HTTPURLResponse)?.statusCode == 200,
+                          !data.isEmpty else { return }
+                    guard let caches = FileManager.default.urls(
+                        for: .cachesDirectory,
+                        in: .userDomainMask
+                    ).first else { return }
+                    let directory = caches.appendingPathComponent("NSV3BannerGIFs", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let target = directory.appendingPathComponent("\(member.id).gif")
+                    do {
+                        try data.write(to: target, options: .atomic)
+                        remoteAnimatedURL = target
+                    } catch {
+                        return
+                    }
+                    return
+                }
                 if let cached = NSV3CommunityImageCache.cache.object(forKey: member.bannerURL as NSString) {
                     remoteImage = cached
                     return
@@ -361,7 +407,7 @@ struct NSV3ProfileBannerEditorSheet: View {
     }
 
     private var hasBanner: Bool {
-        !assetID.isEmpty || NSV3ProfileStore.bannerData() != nil
+        !assetID.isEmpty || NSV3ProfileStore.hasBanner()
     }
 
     private func sizeTitle(_ value: Double) -> String {
@@ -1760,8 +1806,9 @@ final class NSV3CommunityModel: ObservableObject {
            let response = try? await NSV3CommunityAPI.uploadProfileMedia(
                session: session,
                kind: "avatar",
-               jpeg: avatar
-           ) {
+               fileData: avatar,
+               contentType: "image/jpeg"
+            ) {
             applyOwnProfile(response.profile)
             defaults.set(avatarRevision, forKey: "nsv3.profileMedia.syncedAvatarRevision")
         }
@@ -1801,7 +1848,18 @@ final class NSV3CommunityModel: ObservableObject {
                 || abs(remoteZoom - zoom) > 0.001
                 || abs(remoteOffsetX - offsetX) > 0.001
                 || abs(remoteOffsetY - offsetY) > 0.001
-            let localImageData = NSV3ProfileStore.bannerData()
+            let localImageData: Data?
+            let localImageType: String
+            if let animated = NSV3ProfileStore.bannerAnimatedData() {
+                localImageData = animated
+                localImageType = "image/gif"
+            } else if let staticData = NSV3ProfileStore.bannerData() {
+                localImageData = staticData
+                localImageType = "image/jpeg"
+            } else {
+                localImageData = nil
+                localImageType = "image/jpeg"
+            }
             let bannerRevision = defaults.double(forKey: "nsv3.bannerRevision")
             let syncedRevision = defaults.double(forKey: "nsv3.profileBanner.syncedRevision")
             let userCleared = defaults.bool(forKey: "nsv3.profileBanner.userCleared")
@@ -1821,11 +1879,15 @@ final class NSV3CommunityModel: ObservableObject {
                 }
             } else if let rawLocalImage = localImageData {
                 if remote.bannerURL == nil || remote.bannerAssetId != nil || bannerRevision > syncedRevision + 0.0001 {
-                    if let localImage = jpegForUpload(rawLocalImage, maxSide: 1400, quality: 0.80),
+                    let localImage = localImageType == "image/gif"
+                        ? rawLocalImage
+                        : jpegForUpload(rawLocalImage, maxSide: 1400, quality: 0.80)
+                    if let localImage,
                        let response = try? await NSV3CommunityAPI.uploadProfileMedia(
                         session: session,
                         kind: "banner",
-                        jpeg: localImage,
+                        fileData: localImage,
+                        contentType: localImageType,
                         bannerHeight: height,
                         bannerZoom: zoom,
                         bannerOffsetX: offsetX,
@@ -3230,6 +3292,7 @@ struct NSV3CommunityChatView: View {
     let onOpenMenu: () -> Void
     let onOpenProfile: (String) -> Void
     @State private var showDiagnostics = false
+    @FocusState private var composerFocused: Bool
 
     private var motionEnabled: Bool { appAnimations && !reduceMotion }
 
@@ -3268,7 +3331,11 @@ struct NSV3CommunityChatView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
+            NSV3CommunityMenuRow {
+                composerFocused = false
+                dismissKeyboard()
+                onOpenMenu()
+            }
             chatHeader
             if let connectionError = model.connectionError {
                 connectionBanner(connectionError)
@@ -3291,11 +3358,33 @@ struct NSV3CommunityChatView: View {
         .padding(.bottom, 104)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: model.chatChannel) { _ in
+            composerFocused = false
+            dismissKeyboard()
             model.sendError = nil
+        }
+        .onAppear {
+            composerFocused = false
+            dismissKeyboard()
         }
         .sheet(isPresented: $showDiagnostics) {
             NSV3DiagnosticsSheet(accent: accent)
         }
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+
+    private func sendDraft() {
+        guard canSend else { return }
+        composerFocused = false
+        dismissKeyboard()
+        Task { await model.sendMessage(session: auth.session) }
     }
 
     private var chatHeader: some View {
@@ -3501,8 +3590,10 @@ struct NSV3CommunityChatView: View {
         let channelMessages = model.chatChannel == .ideas
             ? Array(storedMessages.reversed())
             : storedMessages
-        return ScrollView {
-            LazyVStack(spacing: 2) {
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    Color.clear.frame(height: 1).id("chat.top")
                 if channelMessages.isEmpty && model.isConnecting {
                     VStack(spacing: 8) {
                         NSV3GlassSpinner(size: 18, lineWidth: 1.8, tint: .white.opacity(0.75))
@@ -3544,17 +3635,57 @@ struct NSV3CommunityChatView: View {
                         )
                     )
                 }
+                    Color.clear.frame(height: 1).id("chat.bottom")
+                }
+                .padding(.horizontal, 1)
+                .padding(.top, 2)
+                .padding(.bottom, 7)
             }
-            .padding(.horizontal, 1)
-            .padding(.top, 2)
-            .padding(.bottom, 7)
+            .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(
+                motionEnabled ? .spring(response: 0.42, dampingFraction: 0.84) : nil,
+                value: channelMessages.map(\.id)
+            )
+            .onAppear {
+                DispatchQueue.main.async {
+                    scrollChat(proxy, animated: false)
+                }
+            }
+            .onChange(of: channelMessages.map(\.id)) { _ in
+                scrollChat(proxy, animated: motionEnabled)
+            }
+            .onChange(of: model.chatChannel) { _ in
+                DispatchQueue.main.async {
+                    scrollChat(proxy, animated: false)
+                }
+            }
+            .onChange(of: composerFocused) { focused in
+                guard focused else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+                    scrollChat(proxy, animated: motionEnabled)
+                }
+            }
         }
-        .scrollIndicators(.hidden)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(
-            motionEnabled ? .spring(response: 0.42, dampingFraction: 0.84) : nil,
-            value: channelMessages.map(\.id)
-        )
+    }
+
+    private func chatScrollTarget() -> String {
+        model.chatChannel == .ideas ? "chat.top" : "chat.bottom"
+    }
+
+    private func chatScrollAnchor() -> UnitPoint {
+        model.chatChannel == .ideas ? .top : .bottom
+    }
+
+    private func scrollChat(_ proxy: ScrollViewProxy, animated: Bool) {
+        if animated {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                proxy.scrollTo(chatScrollTarget(), anchor: chatScrollAnchor())
+            }
+        } else {
+            proxy.scrollTo(chatScrollTarget(), anchor: chatScrollAnchor())
+        }
     }
 
     private func ideaCard(_ message: NSV3CommunityMessage) -> some View {
@@ -3802,10 +3933,11 @@ struct NSV3CommunityChatView: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(.white)
                 .tint(accent)
+                .focused($composerFocused)
                 .textInputAutocapitalization(.sentences)
                 .submitLabel(.send)
                 .onSubmit {
-                    Task { await model.sendMessage(session: auth.session) }
+                    sendDraft()
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 11)
@@ -3826,7 +3958,7 @@ struct NSV3CommunityChatView: View {
 
                 Button {
                     NSV3Haptics.light()
-                    Task { await model.sendMessage(session: auth.session) }
+                    sendDraft()
                 } label: {
                     ZStack {
                         if model.isSending {
@@ -3900,7 +4032,12 @@ struct NSV3CommunityChatView: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(.white)
                 .tint(accent)
+                .focused($composerFocused)
                 .textInputAutocapitalization(.sentences)
+                .submitLabel(.send)
+                .onSubmit {
+                    sendDraft()
+                }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
                 .background(
@@ -3914,7 +4051,7 @@ struct NSV3CommunityChatView: View {
 
                 Button {
                     NSV3Haptics.light()
-                    Task { await model.sendMessage(session: auth.session) }
+                    sendDraft()
                 } label: {
                     HStack(spacing: 5) {
                         if model.isSending {

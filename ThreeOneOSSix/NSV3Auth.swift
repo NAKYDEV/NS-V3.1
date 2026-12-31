@@ -1136,6 +1136,50 @@ final class NSV3DiscordAuth: ObservableObject {
         }
     }
 
+    /// Re-reads the linked Discord profile with the stored OAuth token so a
+    /// newer avatar or animated banner is picked up without forcing the user
+    /// to reconnect. Falls back to the cached profile when Discord cannot be
+    /// reached.
+    private func refreshProfileFromDiscord() async -> NSV3DiscordProfile? {
+        guard let token = UserDefaults.standard.string(forKey: tokenKey), !token.isEmpty else {
+            return profile
+        }
+        do {
+            guard let url = URL(string: "https://discord.com/api/v10/users/@me") else {
+                return profile
+            }
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 15
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = json["id"] as? String,
+                  let username = json["username"] as? String else {
+                return profile
+            }
+            let fresh = NSV3DiscordProfile(
+                id: id,
+                username: username,
+                globalName: json["global_name"] as? String ?? "",
+                avatar: json["avatar"] as? String ?? "",
+                banner: json["banner"] as? String,
+                bio: json["bio"] as? String
+            )
+            profile = fresh
+            if let encoded = try? JSONEncoder().encode(fresh) {
+                UserDefaults.standard.set(encoded, forKey: profileKey)
+            }
+            UserDefaults.standard.set(id, forKey: "nsv3.discord.id")
+            UserDefaults.standard.set(fresh.displayName, forKey: "nsv3.discord.name")
+            UserDefaults.standard.set(username, forKey: "nsv3.discord.handle")
+            UserDefaults.standard.set(isVerified, forKey: "nsv3.discord.verified")
+            return fresh
+        } catch {
+            return profile
+        }
+    }
+
     func disconnect() {
         profile = nil
         errorMessage = nil
@@ -1153,12 +1197,13 @@ final class NSV3DiscordAuth: ObservableObject {
     /// zoomed login/avatar image or when the CDN avatar changed after linking.
     @discardableResult
     func reapplyAvatar() async -> Bool {
-        guard let profile, let avatarURL = profile.avatarURL else {
+        isBusy = true
+        defer { isBusy = false }
+        let activeProfile = await refreshProfileFromDiscord()
+        guard let activeProfile, let avatarURL = activeProfile.avatarURL else {
             errorMessage = "No hay una foto de Discord disponible para tu cuenta."
             return false
         }
-        isBusy = true
-        defer { isBusy = false }
         do {
             let (data, response) = try await URLSession.shared.data(from: avatarURL)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
@@ -1180,12 +1225,13 @@ final class NSV3DiscordAuth: ObservableObject {
     /// person already chose unless they tap the button.
     @discardableResult
     func reapplyBanner() async -> Bool {
-        guard let profile, let bannerURL = profile.bannerURL else {
+        isBusy = true
+        defer { isBusy = false }
+        let activeProfile = await refreshProfileFromDiscord()
+        guard let activeProfile, let bannerURL = activeProfile.bannerURL else {
             errorMessage = "No hay un banner de Discord disponible para esta cuenta."
             return false
         }
-        isBusy = true
-        defer { isBusy = false }
         do {
             let (data, response) = try await URLSession.shared.data(from: bannerURL)
             guard (response as? HTTPURLResponse)?.statusCode == 200,

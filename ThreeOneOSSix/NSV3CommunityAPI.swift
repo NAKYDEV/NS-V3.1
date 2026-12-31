@@ -171,7 +171,8 @@ enum NSV3CommunityAPI {
     static func uploadProfileMedia(
         session: NSV3Session,
         kind: String,
-        jpeg: Data,
+        fileData: Data,
+        contentType: String = "image/jpeg",
         bannerHeight: Double? = nil,
         bannerZoom: Double? = nil,
         bannerOffsetX: Double? = nil,
@@ -180,7 +181,7 @@ enum NSV3CommunityAPI {
         let ticket: NSV3CommunityMediaTicketResponse = try await perform(
             action: "media_upload_url",
             session: session,
-            extra: ["kind": kind, "byteCount": jpeg.count]
+            extra: ["kind": kind, "byteCount": fileData.count, "contentType": contentType]
         )
         guard let url = URL(string: ticket.uploadURL) else {
             throw NSV3CommunityAPIError(
@@ -194,9 +195,9 @@ enum NSV3CommunityAPI {
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.timeoutInterval = 30
-        request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("true", forHTTPHeaderField: "x-upsert")
-        request.httpBody = jpeg
+        request.httpBody = fileData
         let data: Data
         let response: URLResponse
         do {
@@ -220,7 +221,7 @@ enum NSV3CommunityAPI {
             )
         }
         _ = data
-        var extra: [String: Any] = ["kind": kind]
+        var extra: [String: Any] = ["kind": kind, "contentType": contentType]
         if kind == "banner" {
             if let bannerHeight { extra["bannerHeight"] = bannerHeight }
             if let bannerZoom { extra["bannerZoom"] = bannerZoom }
