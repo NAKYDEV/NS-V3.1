@@ -190,7 +190,7 @@ enum PatchPackageError: Error, Equatable {
     case activePatchCannotBeDeleted
     case privatePatchRequiresPassword
     case privateOperationFailed
-    case applyFailed
+    case applyFailed(String)
     case restoreFailed
     case resetFailed
     case invalidImportLink
@@ -250,6 +250,16 @@ extension PatchPackageError: LocalizedError {
         default:
             return nil
         }
+    }
+
+    /// Human-readable detail for the diagnostics report. The generic
+    /// `patch.error.apply` text is intentionally kept for the base app, while
+    /// NS V3 shows this detail next to the failure and copies it in the report.
+    var diagnosticDetail: String? {
+        if case .applyFailed(let detail) = self {
+            return detail
+        }
+        return nil
     }
 }
 

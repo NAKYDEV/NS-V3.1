@@ -16,6 +16,51 @@ enum NSV3CommunityText {
     }
 }
 
+// MARK: - Liquid glass sheets
+struct NSV3LiquidSheetBackground: View {
+    let accent: Color
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+            LinearGradient(
+                colors: [
+                    accent.opacity(0.22),
+                    Color(red: 0.04, green: 0.06, blue: 0.15).opacity(0.42),
+                    Color(red: 0.20, green: 0.12, blue: 0.44).opacity(0.18)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(accent.opacity(0.30))
+                .frame(width: 280, height: 280)
+                .blur(radius: 80)
+                .offset(x: 150, y: -240)
+            Circle()
+                .fill(Color(red: 0.56, green: 0.32, blue: 1.0).opacity(0.22))
+                .frame(width: 300, height: 300)
+                .blur(radius: 90)
+                .offset(x: -170, y: 270)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func nsv3GlassPresentation(cornerRadius: CGFloat = 34) -> some View {
+        if #available(iOS 16.4, *) {
+            self
+                .presentationBackground(.clear)
+                .presentationCornerRadius(cornerRadius)
+        } else {
+            self
+        }
+    }
+}
+
 // MARK: - Sections and their full-screen ambience
 struct NSV3CommunityPalette {
     let top: Color
@@ -193,6 +238,7 @@ struct NSV3CommunityMenuDrawer: View {
     let onSelect: (NSV3CommunitySection) -> Void
     let onClose: () -> Void
     let onProfile: () -> Void
+    let onBubbleSettings: () -> Void
 
     @AppStorage("nsv3.profileName") private var profileName = ""
 
@@ -263,61 +309,130 @@ struct NSV3CommunityMenuDrawer: View {
                 .frame(height: 0.8)
                 .padding(.top, 9)
 
-            HStack(spacing: 9) {
+            VStack(spacing: 7) {
                 Button(action: onProfile) {
-                    NSV3ProfileAvatar(size: 34)
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 0.9))
+                    HStack(spacing: 9) {
+                        NSV3ProfileAvatar(size: 34)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.52), lineWidth: 1))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(displayName)
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(NSV3CommunityText.s("Miembro verificado", "Verified member"))
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.white.opacity(0.50))
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.38))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .buttonStyle(NSV3PressStyle())
                 .accessibilityLabel(NSV3CommunityText.s("Abrir mi perfil", "Open my profile"))
 
-                Button(action: onProfile) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(displayName)
-                            .font(.system(size: 12.5, weight: .bold))
+                Button(action: onBubbleSettings) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "paintpalette.fill")
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(NSV3CommunityText.s("Miembro verificado", "Verified member"))
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.white.opacity(0.45))
+                            .frame(width: 26, height: 26)
+                            .background(
+                                Circle().fill(
+                                    LinearGradient(
+                                        colors: [accent.opacity(0.72), Color(red: 0.55, green: 0.38, blue: 1.0).opacity(0.54)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(NSV3CommunityText.s("Apariencia de burbujas", "Bubble appearance"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.90))
+                            Text(NSV3CommunityText.s("Color y vidrio de tus mensajes", "Color and glass for your messages"))
+                                .font(.system(size: 8.8))
+                                .foregroundStyle(.white.opacity(0.44))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.30))
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 4)
-
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.62))
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(Color.white.opacity(0.06)))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.white.opacity(0.045))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .buttonStyle(NSV3PressStyle())
-                .accessibilityLabel(NSV3CommunityText.s("Cerrar menú", "Close menu"))
+                .accessibilityLabel(NSV3CommunityText.s("Apariencia de burbujas", "Bubble appearance"))
             }
             .padding(.top, 9)
         }
         .padding(13)
-        .frame(width: 286)
+        .frame(width: 294)
         .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.075, green: 0.098, blue: 0.157).opacity(0.985),
-                            Color(red: 0.035, green: 0.047, blue: 0.086).opacity(0.99)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+            ZStack {
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                accent.opacity(0.26),
+                                Color(red: 0.035, green: 0.055, blue: 0.14).opacity(0.34),
+                                Color(red: 0.32, green: 0.20, blue: 0.82).opacity(0.18)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
                     )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9)
-                )
-                .shadow(color: .black.opacity(0.55), radius: 28, x: 0, y: 14)
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(
+                        RadialGradient(
+                            colors: [Color.white.opacity(0.18), Color.clear],
+                            center: .topLeading,
+                            startRadius: 0,
+                            endRadius: 190
+                        )
+                    )
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.62),
+                                accent.opacity(0.32),
+                                Color.white.opacity(0.06)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            }
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.42), radius: 30, x: 0, y: 16)
+            .shadow(color: accent.opacity(0.18), radius: 24, x: 0, y: 6)
         )
     }
 
@@ -331,7 +446,14 @@ struct NSV3CommunityMenuDrawer: View {
                 Image(systemName: item.icon)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.64))
-                    .frame(width: 25)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        Circle().fill(
+                            isActive
+                                ? AnyShapeStyle(Color.white.opacity(0.16))
+                                : AnyShapeStyle(Color.white.opacity(0.055))
+                        )
+                    )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
                         .font(.system(size: 13.5, weight: .bold))
@@ -355,7 +477,11 @@ struct NSV3CommunityMenuDrawer: View {
                         isActive
                         ? AnyShapeStyle(
                             LinearGradient(
-                                colors: [accent.opacity(0.70), accent.opacity(0.24)],
+                                colors: [
+                                    accent.opacity(0.86),
+                                    accent.opacity(0.42),
+                                    Color(red: 0.42, green: 0.28, blue: 0.96).opacity(0.34)
+                                ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
@@ -365,11 +491,21 @@ struct NSV3CommunityMenuDrawer: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(isActive ? 0.26 : 0), lineWidth: 0.8)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isActive
+                                ? [Color.white.opacity(0.58), accent.opacity(0.34), Color.white.opacity(0.08)]
+                                : [Color.clear, Color.clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
             )
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(NSV3PressStyle())
+        .shadow(color: isActive ? accent.opacity(0.28) : .clear, radius: 16, x: 0, y: 6)
     }
 }
 
@@ -1283,6 +1419,7 @@ struct NSV3CommunityView: View {
     let accent: Color
     @Binding var section: NSV3CommunitySection
     @State private var showMenu = false
+    @State private var showBubbleSettings = false
 
     private var communityDisplayName: String {
         let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1340,8 +1477,15 @@ struct NSV3CommunityView: View {
         .sheet(item: $model.profile) { request in
             NSV3CommunityProfileSheet(
                 memberID: request.id,
-                remoteMember: model.member(request.id)
+                remoteMember: model.member(request.id),
+                accent: accent,
+                onBubbleSettings: {
+                    showBubbleSettings = true
+                }
             )
+        }
+        .sheet(isPresented: $showBubbleSettings) {
+            NSV3BubbleAppearanceSheet(accent: accent)
         }
     }
 
@@ -1384,7 +1528,7 @@ struct NSV3CommunityView: View {
 
     private var menuOverlay: some View {
         ZStack(alignment: .topLeading) {
-            Color.black.opacity(0.48)
+            Color.black.opacity(0.34)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -1406,6 +1550,12 @@ struct NSV3CommunityView: View {
                     closeMenu()
                     DispatchQueue.main.async {
                         model.profile = NSV3CommunityProfileRequest(id: "me")
+                    }
+                },
+                onBubbleSettings: {
+                    closeMenu()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+                        showBubbleSettings = true
                     }
                 }
             )
@@ -1479,79 +1629,188 @@ struct NSV3CommunitySummaryView: View {
             VStack(alignment: .leading, spacing: 12) {
                 NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
                 NSV3CommunityPageHeader(
-                    eyebrow: NSV3CommunityText.s("NS V3 · CURADO PARA TI", "NS V3 · CURATED FOR YOU"),
+                    eyebrow: NSV3CommunityText.s("NS V3 · TU COMUNIDAD", "NS V3 · YOUR COMMUNITY"),
                     title: NSV3CommunityText.s("Resumen", "Overview"),
-                    subtitle: NSV3CommunityText.s("Lo que elegimos para ti hoy.", "What we picked for you today."),
+                    subtitle: NSV3CommunityText.s(
+                        "Todo lo que pasa en NS V3, de un vistazo.",
+                        "Everything happening in NS V3, at a glance."
+                    ),
                     icon: "sparkles",
                     tint: accent,
                     onOpenProfile: { onOpenProfile("me") }
                 )
                 featuredCard
                 featuredDots
-                Text(NSV3CommunityText.s(
-                    "Selección editorial de NS V3. En la app real se administra desde el panel de Comunidad.",
-                    "Editorial selection from NS V3. In the real app it is managed from the Community panel."
-                ))
-                .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.42))
-                .padding(.horizontal, 3)
 
                 NSV3CommunityLabel(
-                    title: NSV3CommunityText.s("SELECCIÓN NS V3", "NS V3 SELECTION"),
-                    trailing: NSV3CommunityText.s("CURADO", "CURATED")
+                    title: NSV3CommunityText.s("EXPLORAR", "EXPLORE"),
+                    trailing: NSV3CommunityText.s("ACCESOS RÁPIDOS", "QUICK ACCESS")
                 )
-                curatedRow(
-                    icon: "bubble.left.and.bubble.right.fill",
-                    title: "#general",
-                    subtitle: NSV3CommunityText.s(
-                        "Canales públicos de texto conectados a Supabase.",
-                        "Public text channels connected to Supabase."
-                    ),
-                    trailing: model.isConnected
-                        ? NSV3CommunityText.s("En vivo", "Live")
-                        : NSV3CommunityText.s("Sin conexión", "Offline"),
-                    tint: Color(red: 0.40, green: 0.78, blue: 1.0)
-                ) {
-                    onSelectSection(.chat)
-                }
-                curatedRow(
-                    icon: "book.fill",
-                    title: NSV3CommunityText.s("Guías", "Guides"),
-                    subtitle: NSV3CommunityText.s("4 tutoriales paso a paso", "4 step-by-step tutorials"),
-                    trailing: "\(NSV3CommunityDemo.guides.count)",
-                    tint: Color(red: 1.0, green: 0.72, blue: 0.38)
-                ) {
-                    onSelectSection(.guides)
-                }
-                curatedRow(
-                    icon: "wrench.and.screwdriver.fill",
-                    title: NSV3CommunityText.s("Kit · mejoras para tu iPhone", "Kit · upgrades for your iPhone"),
-                    subtitle: NSV3CommunityText.s(
-                        "\(kitCounts.available) disponibles · \(kitCounts.locked) bloqueadas",
-                        "\(kitCounts.available) available · \(kitCounts.locked) blocked"
-                    ),
-                    trailing: "\(kitCounts.available)/\(NSV3CommunityDemo.tools.count)",
-                    tint: NSV3Theme.activeGreen
-                ) {
-                    onSelectSection(.kit)
-                }
-                curatedRow(
-                    icon: "music.note",
-                    title: NSV3CommunityText.s("Música · \(music.currentTrack?.title ?? "Catálogo de Zyron")", "Music · \(music.currentTrack?.title ?? "Zyron catalog")"),
-                    subtitle: NSV3CommunityText.s("Reproductor completo dentro de Comunidad", "Full player inside Community"),
-                    trailing: music.isPlaying
-                        ? NSV3CommunityText.s("Sonando", "Playing")
-                        : NSV3CommunityText.s("En pausa", "Paused"),
-                    tint: Color(red: 0.74, green: 0.60, blue: 1.0)
-                ) {
-                    onSelectSection(.music)
-                }
+                quickAccessGrid
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
             .padding(.bottom, 132)
         }
         .scrollIndicators(.hidden)
+    }
+
+    private var quickAccessGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)],
+            spacing: 9
+        ) {
+            quickAccessTile(
+                icon: "bubble.left.and.bubble.right.fill",
+                title: "Chat",
+                subtitle: NSV3CommunityText.s(
+                    "\(NSV3CommunityChannel.allCases.count) canales públicos",
+                    "\(NSV3CommunityChannel.allCases.count) public channels"
+                ),
+                badge: model.isConnected
+                    ? NSV3CommunityText.s("EN VIVO", "LIVE")
+                    : NSV3CommunityText.s("SIN RED", "OFFLINE"),
+                tint: Color(red: 0.30, green: 0.72, blue: 1.0)
+            ) {
+                onSelectSection(.chat)
+            }
+            quickAccessTile(
+                icon: "book.fill",
+                title: NSV3CommunityText.s("Guías", "Guides"),
+                subtitle: NSV3CommunityText.s("Tutoriales paso a paso", "Step-by-step tutorials"),
+                badge: "\(NSV3CommunityDemo.guides.count)",
+                tint: Color(red: 1.0, green: 0.72, blue: 0.38)
+            ) {
+                onSelectSection(.guides)
+            }
+            quickAccessTile(
+                icon: "wrench.and.screwdriver.fill",
+                title: "Kit",
+                subtitle: NSV3CommunityText.s("Mejoras para tu iPhone", "Upgrades for your iPhone"),
+                badge: "\(kitCounts.available)/\(NSV3CommunityDemo.tools.count)",
+                tint: NSV3Theme.activeGreen
+            ) {
+                onSelectSection(.kit)
+            }
+            quickAccessTile(
+                icon: "music.note",
+                title: NSV3CommunityText.s("Música", "Music"),
+                subtitle: music.currentTrack?.title
+                    ?? NSV3CommunityText.s("Catálogo de Zyron", "Zyron catalog"),
+                badge: music.isPlaying
+                    ? NSV3CommunityText.s("SONANDO", "PLAYING")
+                    : NSV3CommunityText.s("EN PAUSA", "PAUSED"),
+                tint: Color(red: 0.72, green: 0.56, blue: 1.0)
+            ) {
+                onSelectSection(.music)
+            }
+        }
+    }
+
+    private func quickAccessTile(
+        icon: String,
+        title: String,
+        subtitle: String,
+        badge: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [tint.opacity(0.90), tint.opacity(0.34)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.34), lineWidth: 0.8)
+                        )
+                        .shadow(color: tint.opacity(0.34), radius: 10, x: 0, y: 4)
+                    Spacer(minLength: 2)
+                    Text(badge)
+                        .font(.system(size: 7.5, weight: .heavy))
+                        .tracking(0.45)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.black.opacity(0.18)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.15), lineWidth: 0.6))
+                }
+                Spacer(minLength: 13)
+                Text(title)
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Text(subtitle)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.54))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    tint.opacity(0.20),
+                                    Color.white.opacity(0.035),
+                                    tint.opacity(0.07)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .fill(
+                            RadialGradient(
+                                colors: [tint.opacity(0.26), Color.clear],
+                                center: .topLeading,
+                                startRadius: 0,
+                                endRadius: 125
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.34),
+                                    tint.opacity(0.22),
+                                    Color.white.opacity(0.05)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.8
+                        )
+                }
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.16), radius: 15, x: 0, y: 8)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .accessibilityLabel("\(title), \(subtitle), \(badge)")
     }
 
     private var featuredCard: some View {
@@ -1564,32 +1823,33 @@ struct NSV3CommunitySummaryView: View {
                         .foregroundStyle(.white.opacity(0.94))
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.black.opacity(0.24)))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
+                        .background(Capsule().fill(.ultraThinMaterial))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
                     Spacer(minLength: 4)
                     Image(systemName: featured.icon)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 48, height: 48)
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.96))
+                        .frame(width: 52, height: 52)
                         .background(
                             RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                .fill(Color.white.opacity(0.17))
+                                .fill(.ultraThinMaterial)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
+                                .strokeBorder(Color.white.opacity(0.30), lineWidth: 0.9)
                         )
+                        .shadow(color: .black.opacity(0.18), radius: 10, x: 0, y: 5)
                 }
-                Spacer(minLength: 42)
+                Spacer(minLength: 50)
                 Text(featured.title)
-                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .font(.system(size: 29, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.leading)
                     .lineLimit(2)
                     .minimumScaleFactor(0.72)
                 Text(featured.desc)
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(.white.opacity(0.82))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 7) {
@@ -1601,26 +1861,56 @@ struct NSV3CommunitySummaryView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .background(Capsule().fill(Color.black.opacity(0.26)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
+                .background(Capsule().fill(.ultraThinMaterial))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 4)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 238, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(
+            .padding(17)
+            .frame(maxWidth: .infinity, minHeight: 258, alignment: .leading)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 29, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: featured.colors,
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    Circle()
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 190, height: 190)
+                        .blur(radius: 24)
+                        .offset(x: 112, y: -102)
+                    Circle()
+                        .fill(featured.colors[0].opacity(0.52))
+                        .frame(width: 170, height: 170)
+                        .blur(radius: 28)
+                        .offset(x: 104, y: 112)
+                    Image(systemName: featured.icon)
+                        .font(.system(size: 148, weight: .black))
+                        .foregroundStyle(.white.opacity(0.08))
+                        .offset(x: 112, y: 46)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 29, style: .continuous))
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 29, style: .continuous)
+                    .strokeBorder(
                         LinearGradient(
-                            colors: featured.colors,
+                            colors: [
+                                Color.white.opacity(0.48),
+                                Color.white.opacity(0.10),
+                                featured.colors[0].opacity(0.42)
+                            ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
-                        )
+                        ),
+                        lineWidth: 0.9
                     )
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.26), radius: 22, x: 0, y: 12)
+            .shadow(color: .black.opacity(0.28), radius: 24, x: 0, y: 13)
+            .shadow(color: featured.colors[0].opacity(0.22), radius: 22, x: 0, y: 4)
         }
         .buttonStyle(NSV3PressStyle())
         .accessibilityIdentifier("nsv3.community.summary.featured")
@@ -1712,6 +2002,9 @@ struct NSV3CommunitySummaryView: View {
 struct NSV3CommunityChatView: View {
     @EnvironmentObject private var auth: NSV3AuthSession
     @AppStorage("nsv3.profileName") private var profileName = ""
+    @AppStorage("nsv3.community.bubbleTheme") private var bubbleThemeRaw = NSV3BubbleTheme.mint.rawValue
+    @AppStorage("nsv3.community.bubbleGlass") private var bubbleGlass = 0.56
+    @AppStorage("nsv3.community.bubbleGlow") private var bubbleGlow = true
     @ObservedObject var model: NSV3CommunityModel
     let accent: Color
     let onOpenMenu: () -> Void
@@ -1720,6 +2013,14 @@ struct NSV3CommunityChatView: View {
     private var communityDisplayName: String {
         let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         return String((value.isEmpty ? "YourName" : value).prefix(40))
+    }
+
+    private var bubbleAppearance: NSV3BubbleAppearance {
+        NSV3BubbleAppearance(
+            theme: NSV3BubbleTheme(rawValue: bubbleThemeRaw) ?? .mint,
+            glass: bubbleGlass,
+            glowing: bubbleGlow
+        )
     }
 
     private var channelTagline: String {
@@ -2029,72 +2330,12 @@ struct NSV3CommunityChatView: View {
     }
 
     private func messageBubble(_ message: NSV3CommunityMessage, mine: Bool) -> some View {
-        let shape = NSV3ChatBubbleShape(mine: mine)
-        return VStack(alignment: .leading, spacing: 3) {
-            Text(message.text)
-                .font(.system(size: 13.5))
-                .foregroundStyle(.white.opacity(0.97))
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 3) {
-                Spacer(minLength: 8)
-                Text(message.time)
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(mine ? 0.64 : 0.42))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .background {
-            ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(
-                    LinearGradient(
-                        colors: mine
-                            ? [
-                                Color(red: 0.18, green: 0.82, blue: 0.57).opacity(0.56),
-                                Color(red: 0.04, green: 0.42, blue: 0.33).opacity(0.34)
-                            ]
-                            : [
-                                Color.white.opacity(0.18),
-                                Color.white.opacity(0.045)
-                            ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                shape.fill(
-                    RadialGradient(
-                        colors: [Color.white.opacity(mine ? 0.18 : 0.12), Color.clear],
-                        center: .topLeading,
-                        startRadius: 0,
-                        endRadius: 120
-                    )
-                )
-                shape.stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(mine ? 0.58 : 0.40),
-                            Color.white.opacity(0.07),
-                            Color.white.opacity(0.15)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.9
-                )
-            }
-            .compositingGroup()
-            .shadow(
-                color: mine
-                    ? Color(red: 0.10, green: 0.86, blue: 0.54).opacity(0.16)
-                    : Color.black.opacity(0.20),
-                radius: 11,
-                x: 0,
-                y: 5
-            )
-        }
+        NSV3ChatBubbleContent(
+            text: message.text,
+            time: message.time,
+            mine: mine,
+            appearance: bubbleAppearance
+        )
     }
 
     @ViewBuilder
@@ -2184,6 +2425,396 @@ struct NSV3CommunityChatView: View {
                 .accessibilityLabel(NSV3CommunityText.s("Enviar mensaje", "Send message"))
             }
         }
+    }
+}
+
+// MARK: - Bubble appearance
+enum NSV3BubbleTheme: String, CaseIterable, Identifiable {
+    case mint
+    case sky
+    case violet
+    case rose
+    case amber
+    case ice
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mint: return NSV3CommunityText.s("Verde", "Green")
+        case .sky: return NSV3CommunityText.s("Azul", "Blue")
+        case .violet: return NSV3CommunityText.s("Violeta", "Violet")
+        case .rose: return NSV3CommunityText.s("Rosa", "Rose")
+        case .amber: return NSV3CommunityText.s("Ámbar", "Amber")
+        case .ice: return NSV3CommunityText.s("Hielo", "Ice")
+        }
+    }
+
+    var top: Color {
+        switch self {
+        case .mint: return Color(red: 0.18, green: 0.86, blue: 0.61)
+        case .sky: return Color(red: 0.18, green: 0.66, blue: 0.99)
+        case .violet: return Color(red: 0.59, green: 0.41, blue: 1.0)
+        case .rose: return Color(red: 0.98, green: 0.40, blue: 0.70)
+        case .amber: return Color(red: 1.0, green: 0.66, blue: 0.26)
+        case .ice: return Color(red: 0.51, green: 0.83, blue: 0.98)
+        }
+    }
+
+    var bottom: Color {
+        switch self {
+        case .mint: return Color(red: 0.03, green: 0.42, blue: 0.33)
+        case .sky: return Color(red: 0.05, green: 0.28, blue: 0.68)
+        case .violet: return Color(red: 0.26, green: 0.14, blue: 0.64)
+        case .rose: return Color(red: 0.55, green: 0.11, blue: 0.41)
+        case .amber: return Color(red: 0.62, green: 0.26, blue: 0.06)
+        case .ice: return Color(red: 0.22, green: 0.43, blue: 0.62)
+        }
+    }
+
+    var glow: Color {
+        switch self {
+        case .mint: return Color(red: 0.10, green: 0.86, blue: 0.54)
+        case .sky: return Color(red: 0.14, green: 0.62, blue: 1.0)
+        case .violet: return Color(red: 0.56, green: 0.36, blue: 1.0)
+        case .rose: return Color(red: 1.0, green: 0.32, blue: 0.66)
+        case .amber: return Color(red: 1.0, green: 0.58, blue: 0.22)
+        case .ice: return Color(red: 0.42, green: 0.78, blue: 1.0)
+        }
+    }
+}
+
+struct NSV3BubbleAppearance: Equatable {
+    let theme: NSV3BubbleTheme
+    let glass: Double
+    let glowing: Bool
+
+    static let standard = NSV3BubbleAppearance(theme: .mint, glass: 0.56, glowing: true)
+
+    var strength: Double { min(max(glass, 0.20), 0.78) }
+    var topOpacity: Double { strength }
+    var bottomOpacity: Double { strength * 0.62 }
+}
+
+struct NSV3ChatBubbleBackground: View {
+    let mine: Bool
+    let appearance: NSV3BubbleAppearance
+    let shape: NSV3ChatBubbleShape
+
+    var body: some View {
+        ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(
+                LinearGradient(
+                    colors: mine
+                        ? [
+                            appearance.theme.top.opacity(appearance.topOpacity),
+                            appearance.theme.bottom.opacity(appearance.bottomOpacity)
+                        ]
+                        : [
+                            Color.white.opacity(0.18),
+                            Color.white.opacity(0.045)
+                        ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            shape.fill(
+                RadialGradient(
+                    colors: [Color.white.opacity(mine ? 0.18 : 0.12), Color.clear],
+                    center: .topLeading,
+                    startRadius: 0,
+                    endRadius: 120
+                )
+            )
+            shape.stroke(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(mine ? 0.58 : 0.40),
+                        Color.white.opacity(0.07),
+                        Color.white.opacity(0.15)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 0.9
+            )
+        }
+        .compositingGroup()
+        .shadow(
+            color: mine && appearance.glowing
+                ? appearance.theme.glow.opacity(0.22)
+                : Color.black.opacity(0.20),
+            radius: mine && appearance.glowing ? 13 : 11,
+            x: 0,
+            y: 5
+        )
+    }
+}
+
+/// One chat bubble. Keeping the timestamp beside the text (instead of a
+/// Spacer in a second row) lets short bubbles hug their content and stops
+/// "Hola" from becoming a full-width bar.
+struct NSV3ChatBubbleContent: View {
+    let text: String
+    let time: String
+    let mine: Bool
+    let appearance: NSV3BubbleAppearance
+
+    var body: some View {
+        let shape = NSV3ChatBubbleShape(mine: mine)
+        HStack(alignment: .lastTextBaseline, spacing: 6) {
+            Text(text)
+                .font(.system(size: 13.5))
+                .foregroundStyle(.white.opacity(0.97))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            Text(time)
+                .font(.system(size: 8.5, weight: .medium))
+                .foregroundStyle(.white.opacity(mine ? 0.64 : 0.42))
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 7)
+        .background {
+            NSV3ChatBubbleBackground(mine: mine, appearance: appearance, shape: shape)
+        }
+    }
+}
+
+struct NSV3BubbleAppearanceSheet: View {
+    var accent: Color = NSV3Theme.activeGreen
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("nsv3.community.bubbleTheme") private var themeRaw = NSV3BubbleTheme.mint.rawValue
+    @AppStorage("nsv3.community.bubbleGlass") private var glass = 0.56
+    @AppStorage("nsv3.community.bubbleGlow") private var glowing = true
+
+    private var theme: NSV3BubbleTheme {
+        NSV3BubbleTheme(rawValue: themeRaw) ?? .mint
+    }
+
+    private var appearance: NSV3BubbleAppearance {
+        NSV3BubbleAppearance(theme: theme, glass: glass, glowing: glowing)
+    }
+
+    private let themeColumns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NSV3LiquidSheetBackground(accent: accent)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(NSV3CommunityText.s("COMUNIDAD · TU ESTILO", "COMMUNITY · YOUR STYLE"))
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(1.2)
+                                .foregroundStyle(accent)
+                            Text(NSV3CommunityText.s("Apariencia de burbujas", "Bubble appearance"))
+                                .font(.system(size: 28, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text(NSV3CommunityText.s(
+                                "Solo cambia tus mensajes. Se guarda en este iPhone.",
+                                "Only changes your messages. Saved on this iPhone."
+                            ))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        preview
+                        colorPicker
+                        glassControls
+                        resetRow
+                    }
+                    .padding(20)
+                    .padding(.bottom, 26)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .navigationTitle(NSV3CommunityText.s("Burbujas", "Bubbles"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(NSV3CommunityText.s("Listo", "Done")) { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .nsv3GlassPresentation()
+    }
+
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(NSV3CommunityText.s("VISTA PREVIA", "PREVIEW"))
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(1.1)
+                .foregroundStyle(.white.opacity(0.46))
+            HStack {
+                Spacer(minLength: 46)
+                NSV3ChatBubbleContent(
+                    text: NSV3CommunityText.s("Hola 👋", "Hello 👋"),
+                    time: "10:24",
+                    mine: true,
+                    appearance: appearance
+                )
+            }
+            HStack {
+                NSV3ChatBubbleContent(
+                    text: NSV3CommunityText.s(
+                        "Así se verá un mensaje un poco más largo cuando uses este estilo.",
+                        "This is how a longer message will look with this style."
+                    ),
+                    time: "10:24",
+                    mine: true,
+                    appearance: appearance
+                )
+                Spacer(minLength: 20)
+            }
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                .fill(.ultraThinMaterial)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
+        )
+    }
+
+    private var colorPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(NSV3CommunityText.s("COLOR", "COLOR"))
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(1.1)
+                .foregroundStyle(.white.opacity(0.46))
+            LazyVGrid(columns: themeColumns, spacing: 8) {
+                ForEach(NSV3BubbleTheme.allCases) { item in
+                    let selected = item == theme
+                    Button {
+                        themeRaw = item.rawValue
+                        NSV3Haptics.light()
+                    } label: {
+                        VStack(spacing: 5) {
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [item.top, item.bottom],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 34, height: 34)
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        Color.white.opacity(selected ? 0.92 : 0.26),
+                                        lineWidth: selected ? 1.5 : 0.7
+                                    )
+                                )
+                                .shadow(color: item.glow.opacity(selected ? 0.45 : 0.16), radius: selected ? 9 : 5)
+                            Text(item.title)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(selected ? 0.95 : 0.60))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .fill(Color.white.opacity(selected ? 0.14 : 0.04))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .strokeBorder(Color.white.opacity(selected ? 0.34 : 0.08), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .accessibilityLabel(item.title)
+                }
+            }
+        }
+    }
+
+    private var glassControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(NSV3CommunityText.s("INTENSIDAD DEL VIDRIO", "GLASS INTENSITY"))
+                    .font(.system(size: 9.5, weight: .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.white.opacity(0.46))
+                Spacer()
+                Text("\(Int((glass * 100).rounded()))%")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+            Slider(value: $glass, in: 0.22...0.78, step: 0.02)
+                .tint(theme.top)
+            HStack {
+                Text(NSV3CommunityText.s("Más transparente", "More transparent"))
+                Spacer()
+                Text(NSV3CommunityText.s("Más color", "More color"))
+            }
+            .font(.system(size: 9.5))
+            .foregroundStyle(.white.opacity(0.40))
+            Toggle(isOn: $glowing) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(NSV3CommunityText.s("Brillo exterior", "Outer glow"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.86))
+                    Text(NSV3CommunityText.s("Un halo suave del color elegido", "A soft halo in your chosen color"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.44))
+                }
+            }
+            .tint(theme.top)
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+        )
+    }
+
+    private var resetRow: some View {
+        Button {
+            themeRaw = NSV3BubbleTheme.mint.rawValue
+            glass = 0.56
+            glowing = true
+            NSV3Haptics.light()
+        } label: {
+            Label(
+                NSV3CommunityText.s("Restablecer apariencia", "Reset appearance"),
+                systemImage: "arrow.counterclockwise"
+            )
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.74))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+        }
+        .buttonStyle(NSV3PressStyle())
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+        )
     }
 }
 
@@ -2697,18 +3328,11 @@ struct NSV3CommunityGuideSheet: View {
             .padding(20)
         }
         .scrollIndicators(.hidden)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.04, green: 0.055, blue: 0.11),
-                    Color(red: 0.025, green: 0.03, blue: 0.065)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-        )
+        .background(NSV3LiquidSheetBackground(accent: guide.colors[0]))
         .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .nsv3GlassPresentation()
     }
 
     private var hero: some View {
@@ -2965,18 +3589,11 @@ struct NSV3CommunityBlockedToolSheet: View {
             .padding(20)
         }
         .scrollIndicators(.hidden)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.035, green: 0.05, blue: 0.10),
-                    Color(red: 0.025, green: 0.03, blue: 0.065)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-        )
+        .background(NSV3LiquidSheetBackground(accent: NSV3Theme.activeGreen))
         .preferredColorScheme(.dark)
+        .presentationDetents([.fraction(0.78)])
+        .presentationDragIndicator(.visible)
+        .nsv3GlassPresentation()
     }
 
     private var lockedOptionNames: [String] {
@@ -3212,6 +3829,8 @@ struct NSV3LockScreenTextView: View {
 struct NSV3CommunityProfileSheet: View {
     let memberID: String
     let remoteMember: NSV3CommunityMember?
+    var accent: Color = NSV3Theme.activeGreen
+    var onBubbleSettings: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.verified") private var discordVerified = false
@@ -3346,6 +3965,34 @@ struct NSV3CommunityProfileSheet: View {
                 }
                 .nsv3Glass(radius: 24)
 
+                if isMe, let onBubbleSettings {
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
+                            onBubbleSettings()
+                        }
+                    } label: {
+                        Label(
+                            NSV3CommunityText.s("Apariencia de mis burbujas", "My bubble appearance"),
+                            systemImage: "paintpalette.fill"
+                        )
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            LinearGradient(
+                                colors: [accent.opacity(0.60), Color(red: 0.42, green: 0.30, blue: 0.95).opacity(0.44)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            in: Capsule()
+                        )
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.8))
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                }
+
                 Button {
                     dismiss()
                 } label: {
@@ -3362,18 +4009,11 @@ struct NSV3CommunityProfileSheet: View {
             .padding(20)
         }
         .scrollIndicators(.hidden)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.04, green: 0.055, blue: 0.11),
-                    Color(red: 0.025, green: 0.03, blue: 0.065)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-        )
+        .background(NSV3LiquidSheetBackground(accent: accent))
         .preferredColorScheme(.dark)
+        .presentationDetents([.fraction(0.78)])
+        .presentationDragIndicator(.visible)
+        .nsv3GlassPresentation()
     }
 
     private func statBox(value: String, label: String) -> some View {

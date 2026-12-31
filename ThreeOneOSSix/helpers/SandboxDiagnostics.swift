@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import UIKit
 
 /// Diagnostic layer for the sandbox grant chain (iOS 27 hardening, spec
 /// 02-00-ios27-grant-hardening).
@@ -20,10 +21,19 @@ enum SandboxDiagnostics {
         let at: Date
     }
 
+    struct PatchFailure: Identifiable, Equatable {
+        let id = UUID()
+        let at: Date
+        let project: String
+        let stage: String
+        let detail: String
+    }
+
     private static let lock = NSLock()
     private static let ringLimit = 50
     private static var ring: [GrantRecord] = []
     private static var last: GrantRecord?
+    private static var latestPatchFailure: PatchFailure?
 
     // MARK: - Recording
 
@@ -61,6 +71,26 @@ enum SandboxDiagnostics {
         defer { lock.unlock() }
         ring.removeAll()
         last = nil
+        latestPatchFailure = nil
+    }
+
+    /// Remembers why the last patch operation failed so the universal report
+    /// can show the real stage/error instead of only `patch.error.apply`.
+    static func recordPatchFailure(project: String, stage: String, detail: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        latestPatchFailure = PatchFailure(
+            at: Date(),
+            project: project,
+            stage: stage,
+            detail: detail
+        )
+    }
+
+    static var lastPatchFailure: PatchFailure? {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestPatchFailure
     }
 
     // MARK: - Export
@@ -82,11 +112,57 @@ enum SandboxDiagnostics {
     /// Paste-ready diagnostic report (modeled after LogView.shareText).
     /// Includes OS/build, machine, app version, backend, App Group, probe
     /// result, LS layout hit, and the recent grant ring.
-    static func exportText(probeResult: Bool? = nil, lsLayoutHit: String? = nil) -> String {
+    private static func signingApplicationIdentifier() -> String {
+        let value = nsv3_signature_application_identifier()
+        return (value?.isEmpty == false) ? value! : "(unavailable)"
+    }
+
+    private static func signingIdentifier() -> String {
+        let value = nsv3_signature_identifier()
+        return (value?.isEmpty == false) ? value! : "(unavailable)"
+    }
+
+    private static func redactedLogLine(_ line: String) -> String {
+        var value = line
+        let patterns: [(String, String)] = [
+            (
+                #"(?i)\b(sessionToken|session_token|license[_-]?key|password|passwd|hwid|authorization)\b\s*[:=]\s*[^\s,;]+"#,
+                "$1=••••"
+            ),
+            (
+                #"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"#,
+                "Bearer ••••"
+            )
+        ]
+        for (pattern, replacement) in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            value = regex.stringByReplacingMatches(
+                in: value,
+                range: NSRange(value.startIndex..., in: value),
+                withTemplate: replacement
+            )
+        }
+        return value
+    }
+
+    static func exportText(
+        probeResult: Bool? = nil,
+        lsLayoutHit: String? = nil,
+        logLines: [String] = []
+    ) -> String {
         var lines: [String] = []
-        lines.append("3106 Sandbox Diagnostics")
+        let infoBuild = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleVersion"
+        ) as? String ?? "?"
+        let dateFormatter = ISO8601DateFormatter()
+        lines.append("NS V3 Diagnostics")
+        lines.append("NS V3 \(NSV3Release.version) (build \(NSV3Release.build)) — Info \(AppInfo.appVersion) (\(infoBuild))")
+        lines.append("Generated: \(dateFormatter.string(from: Date()))")
         lines.append("iOS \(AppInfo.osVersion) (\(AppInfo.osBuild)) — \(AppInfo.machineName)")
-        lines.append("App: \(AppInfo.appVersion) — Generated: \(Date())")
+        lines.append("Device: \(UIDevice.current.model) · \(AppInfo.machineName)")
+        lines.append("Installed bundle: \(Bundle.main.bundleIdentifier ?? "(unknown)")")
+        lines.append("Signing application-identifier: \(signingApplicationIdentifier())")
+        lines.append("Signing identifier: \(signingIdentifier())")
         lines.append("Backend: \(SandboxAccess.backend.displayName)")
         lines.append("App Group: \(SandboxAccess.appGroup ?? "(none)")")
         if SandboxAccess.backend == .hotd0g {
@@ -115,6 +191,19 @@ enum SandboxDiagnostics {
                     : "FAIL(\(entry.code) = \(GrantRetry.failureKey(for: entry.code)))"
                 lines.append("  [\(df.string(from: entry.at))] \(entry.backend) \(verdict) path=\(entry.path)")
             }
+        }
+        if let failure = lastPatchFailure {
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            lines.append("")
+            lines.append("Last patch failure:")
+            lines.append("  [\(df.string(from: failure.at))] \(failure.project) · \(failure.stage)")
+            lines.append("  \(failure.detail)")
+        }
+        if !logLines.isEmpty {
+            lines.append("")
+            lines.append("Recent log (last \(logLines.count) lines):")
+            lines.append(contentsOf: logLines.map { redactedLogLine($0) })
         }
         return lines.joined(separator: "\n")
     }

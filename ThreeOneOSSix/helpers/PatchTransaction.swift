@@ -211,7 +211,9 @@ enum PatchTransaction {
         do {
             try fileManager.createDirectory(at: transactionDirectory, withIntermediateDirectories: true)
         } catch {
-            throw PatchPackageError.applyFailed
+            throw PatchPackageError.applyFailed(
+                "No se pudo crear la carpeta de respaldo del parche: \(error.localizedDescription)"
+            )
         }
 
         var records: [Record] = []
@@ -241,7 +243,9 @@ enum PatchTransaction {
                     let appliedURL = transactionDirectory.appendingPathComponent(appliedFilename)
                     try resolved.rule.replacementData.write(to: appliedURL, options: .atomic)
                     guard try digestFile(appliedURL) == replacementDigest else {
-                        throw PatchPackageError.applyFailed
+                        throw PatchPackageError.applyFailed(
+                            "El archivo de respaldo del parche no coincide con su huella verificada."
+                        )
                     }
                 }
                 records.append(Record(
@@ -259,7 +263,9 @@ enum PatchTransaction {
         } catch let error as PatchPackageError {
             throw error
         } catch {
-            throw PatchPackageError.applyFailed
+            throw PatchPackageError.applyFailed(
+                "No se pudo leer o respaldar el archivo del juego: \(error.localizedDescription)"
+            )
         }
 
         let journalURL = transactionDirectory.appendingPathComponent(journalFilename)
@@ -275,7 +281,9 @@ enum PatchTransaction {
         do {
             try writeJournal(journal, to: journalURL)
         } catch {
-            throw PatchPackageError.applyFailed
+            throw PatchPackageError.applyFailed(
+                "No se pudo escribir el diario del parche: \(error.localizedDescription)"
+            )
         }
 
         var directoryGrants: [String: Int64] = [:]
@@ -283,10 +291,14 @@ enum PatchTransaction {
         func grantParentDirectory(_ directory: String) -> Int64 {
             if let cached = directoryGrants[directory] { return cached }
             let handle = SandboxAccess.grantCached(path: directory)
+            if handle < 0 {
+                log("patch: no se pudo conceder acceso a la carpeta \(directory) (grant \(handle))")
+            }
             directoryGrants[directory] = handle
             return handle
         }
 
+        var activeStage = "preparar el parche"
         do {
             for resolved in resolvedDirectories where !fileManager.fileExists(atPath: resolved.target.path) {
                 // The container-root grant is not always enough to create or
@@ -295,12 +307,14 @@ enum PatchTransaction {
                 // fresh XPC round trip to containermanagerd, so duplicate
                 // parents were the main cost of multi-file patches.
                 _ = grantParentDirectory(resolved.target.deletingLastPathComponent().path)
+                activeStage = "crear la carpeta \(resolved.target.path)"
                 try fileManager.createDirectory(
                     at: resolved.target,
                     withIntermediateDirectories: false
                 )
             }
             for (index, resolved) in resolvedRules.enumerated() {
+                activeStage = "escribir \(resolved.target.path)"
                 try beforeWrite?(index)
                 _ = grantParentDirectory(resolved.target.deletingLastPathComponent().path)
                 if let backupCenter {
@@ -322,7 +336,9 @@ enum PatchTransaction {
                     )
                 }
                 guard try digestFile(resolved.target) == records[index].replacementDigest else {
-                    throw PatchPackageError.applyFailed
+                    throw PatchPackageError.applyFailed(
+                        "El archivo escrito no coincide con su huella verificada: \(resolved.target.path)"
+                    )
                 }
             }
             journal.status = .applied
@@ -333,6 +349,8 @@ enum PatchTransaction {
                 journalURL: journalURL
             )
         } catch {
+            let failure = error.localizedDescription
+            var rollbackResult = "completada"
             do {
                 try restoreRecords(
                     records,
@@ -344,10 +362,18 @@ enum PatchTransaction {
                 )
                 journal.status = .rolledBack
                 try writeJournal(journal, to: journalURL)
-            } catch {
+            } catch let rollbackError {
                 // Preserve the prepared journal and backups for explicit recovery.
+                rollbackResult = "falló: \(rollbackError.localizedDescription)"
             }
-            throw PatchPackageError.applyFailed
+            let detail = "Falló \(activeStage): \(failure). Reversión: \(rollbackResult)."
+            log("patch: apply failed — \(detail)")
+            SandboxDiagnostics.recordPatchFailure(
+                project: project.name,
+                stage: "aplicar",
+                detail: detail
+            )
+            throw PatchPackageError.applyFailed(detail)
         }
     }
 
@@ -902,14 +928,18 @@ enum PatchTransaction {
             cursor.appendPathComponent(component, isDirectory: true)
             guard fileManager.fileExists(atPath: cursor.path) else {
                 if allowMissingParents { break }
-                throw PatchPackageError.applyFailed
+                throw PatchPackageError.applyFailed(
+                    "Falta la carpeta intermedia \(cursor.path) para el archivo \(target.path)."
+                )
             }
             let values = try cursor.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isSymbolicLink != true else {
                 throw PatchPackageError.symbolicLinkUnsupported
             }
             guard values.isDirectory == true else {
-                throw PatchPackageError.applyFailed
+                throw PatchPackageError.applyFailed(
+                    "La ruta intermedia no es una carpeta: \(cursor.path)."
+                )
             }
         }
         if fileManager.fileExists(atPath: target.path) {
@@ -918,7 +948,9 @@ enum PatchTransaction {
                 throw PatchPackageError.symbolicLinkUnsupported
             }
             guard values.isDirectory != true else {
-                throw PatchPackageError.applyFailed
+                throw PatchPackageError.applyFailed(
+                    "El parche esperaba un archivo, pero hay una carpeta en \(target.path)."
+                )
             }
         }
     }
@@ -940,13 +972,17 @@ enum PatchTransaction {
                 throw PatchPackageError.symbolicLinkUnsupported
             }
             guard values.isDirectory == true else {
-                throw PatchPackageError.applyFailed
+                throw PatchPackageError.applyFailed(
+                    "El parche esperaba una carpeta, pero hay un archivo en \(cursor.path)."
+                )
             }
         }
         if fileManager.fileExists(atPath: target.path) {
             let values = try target.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isSymbolicLink != true, values.isDirectory == true else {
-                throw PatchPackageError.applyFailed
+                throw PatchPackageError.applyFailed(
+                    "El parche esperaba una carpeta en \(target.path)."
+                )
             }
         }
     }
@@ -972,14 +1008,22 @@ enum PatchTransaction {
             if let protection = current[.protectionKey] { attributes[.protectionKey] = protection }
         }
         guard fileManager.createFile(atPath: staging.path, contents: data, attributes: attributes) else {
-            throw PatchPackageError.applyFailed
+            let code = errno
+            let reason = String(cString: strerror(code))
+            throw PatchPackageError.applyFailed(
+                "No se pudo crear el archivo temporal en \(staging.deletingLastPathComponent().path): \(reason) (errno \(code))."
+            )
         }
         defer { try? fileManager.removeItem(at: staging) }
         let handle = try FileHandle(forWritingTo: staging)
         try handle.synchronize()
         try handle.close()
         guard rename(staging.path, target.path) == 0 else {
-            throw PatchPackageError.applyFailed
+            let code = errno
+            let reason = String(cString: strerror(code))
+            throw PatchPackageError.applyFailed(
+                "No se pudo reemplazar \(target.path): \(reason) (errno \(code))."
+            )
         }
     }
 

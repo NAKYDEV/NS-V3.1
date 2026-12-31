@@ -1627,7 +1627,7 @@ struct NSV3RootView: View {
     @StateObject private var notifications = NSV3NotificationPresenter()
     @StateObject private var communityModel = NSV3CommunityModel()
     @State private var selectedTab: NSV3Tab = .home
-    @State private var communitySection: NSV3CommunitySection = .chat
+    @State private var communitySection: NSV3CommunitySection = .summary
     @State private var selectedGame: Int?
     @State private var showGamePicker = false
     @State private var showUnlock = false
@@ -1708,7 +1708,7 @@ struct NSV3RootView: View {
                     },
                     onSelect: { tab in
                         if tab == .community {
-                            communitySection = .chat
+                            communitySection = .summary
                         }
                     }
                 )
@@ -2175,6 +2175,9 @@ struct NSV3FunctionsView: View {
     @State private var failedRestoreDetail = ""
     @State private var showRestoreFailure = false
     @State private var showHoloPreview = false
+    @State private var showDiagnostics = false
+    @State private var diagnosticCopied = false
+    @State private var failureDetail: String?
 
     private let columns = [
         GridItem(.flexible(), spacing: 8),
@@ -2260,6 +2263,9 @@ struct NSV3FunctionsView: View {
                 + "No apliques otro parche a ese juego hasta reinstalarlo o actualizarlo."
             )
         }
+        .sheet(isPresented: $showDiagnostics) {
+            NSV3DiagnosticsSheet(accent: accent)
+        }
     }
 
     private var holoPreviewKind: NSV3HoloPreviewKind? {
@@ -2319,6 +2325,57 @@ struct NSV3FunctionsView: View {
                 Text(statusMessage)
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.7))
+            }
+            if let failureDetail {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("MOTIVO REAL DEL FALLO")
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(1.0)
+                        .foregroundStyle(NSV3Theme.warm)
+                    Text(failureDetail)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(NSV3Theme.warm.opacity(0.10))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(NSV3Theme.warm.opacity(0.28), lineWidth: 0.8)
+                )
+                HStack(spacing: 8) {
+                    Button {
+                        showDiagnostics = true
+                    } label: {
+                        Label("Ver diagnóstico", systemImage: "stethoscope")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .nsv3Glass(radius: 16)
+
+                    Button {
+                        copyDiagnostic()
+                    } label: {
+                        Label(
+                            diagnosticCopied ? "Diagnóstico copiado" : "Copiar diagnóstico",
+                            systemImage: diagnosticCopied ? "checkmark" : "doc.on.doc"
+                        )
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .nsv3Glass(radius: 16)
+                }
             }
             if syncCenter.installed < NSV3Patches.entries.count || syncCenter.lastSyncError != nil || statusMessage.contains("no está cargado") {
                 Button {
@@ -2482,6 +2539,8 @@ struct NSV3FunctionsView: View {
         }
         let currentReceipt = DevicePatchService.latestReceipt(projectID: id)
         let wasActive = currentReceipt != nil
+        failureDetail = nil
+        diagnosticCopied = false
         workingID = info.uuid
         withAnimation(.easeInOut(duration: 0.2)) {
             operation = NSV3PatchOperation(
@@ -2548,7 +2607,19 @@ struct NSV3FunctionsView: View {
             // seconds after the actual write had already finished.
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
-            statusMessage = "No se pudo cambiar el parche: \(error.localizedDescription)"
+            if let patchError = error as? PatchPackageError,
+               let detail = patchError.diagnosticDetail {
+                statusMessage = "No se pudo cambiar el parche."
+                failureDetail = detail
+            } else {
+                statusMessage = "No se pudo cambiar el parche: \(error.localizedDescription)"
+                failureDetail = error.localizedDescription
+            }
+            SandboxDiagnostics.recordPatchFailure(
+                project: info.title,
+                stage: wasActive ? "restaurar" : "aplicar",
+                detail: failureDetail ?? error.localizedDescription
+            )
             if wasActive {
                 failedRestorePatch = info
                 failedRestoreDetail = error.localizedDescription
@@ -2577,6 +2648,7 @@ struct NSV3FunctionsView: View {
             }.value
             activeIDs.remove(id)
             failedRestorePatch = nil
+            failureDetail = nil
             statusMessage = "\(info.title): eliminado a la fuerza. Los cambios del parche pueden seguir en el juego; reinstala o actualiza el juego antes de aplicar otro parche."
             notifications.show(
                 title: "Parche eliminado a la fuerza",
@@ -2586,6 +2658,7 @@ struct NSV3FunctionsView: View {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
         } catch {
             statusMessage = "No se pudo forzar la eliminación: \(error.localizedDescription)"
+            failureDetail = error.localizedDescription
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
         workingID = nil
@@ -2595,9 +2668,20 @@ struct NSV3FunctionsView: View {
         String(format: "%.1f s", Date().timeIntervalSince(start))
     }
 
+    private func copyDiagnostic() {
+        UIPasteboard.general.string = NSV3DiagnosticReport.text()
+        diagnosticCopied = true
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            diagnosticCopied = false
+        }
+    }
+
     @MainActor
     private func retryDownload() async {
         guard workingID == nil, let session = auth.session else { return }
+        failureDetail = nil
+        diagnosticCopied = false
         workingID = "download"
         defer { workingID = nil }
         statusMessage = "Descargando parches de NS V3..."
@@ -2708,6 +2792,167 @@ private struct NSV3Version: Identifiable {
     let method: String
 }
 
+enum NSV3DiagnosticReport {
+    static func text() -> String {
+        SandboxDiagnostics.exportText(
+            probeResult: nil,
+            lsLayoutHit: SandboxDiagnosticsView.lsLayoutSummary(),
+            logLines: Array(AppLog.shared.entries.suffix(240))
+        )
+    }
+}
+
+struct NSV3DiagnosticsSheet: View {
+    var accent: Color = NSV3Theme.mint
+    @Environment(\.dismiss) private var dismiss
+    @State private var report = ""
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NSV3LiquidSheetBackground(accent: accent)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 13) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("NS V3 · SOPORTE")
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(1.2)
+                                .foregroundStyle(accent)
+                            Text("Diagnóstico")
+                                .font(.system(size: 34, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("Informe de este iPhone listo para copiar y enviar.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.62))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        LazyVGrid(
+                            columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                            spacing: 8
+                        ) {
+                            infoTile("SISTEMA", "iOS \(AppInfo.osVersion) · \(AppInfo.osBuild)")
+                            infoTile("DISPOSITIVO", "\(UIDevice.current.model) · \(AppInfo.machineName)")
+                            infoTile("ACCESO", SandboxAccess.backend.displayName)
+                            infoTile("APP GROUP", SandboxAccess.appGroup ?? "No disponible")
+                        }
+
+                        HStack(spacing: 9) {
+                            Button {
+                                copyReport()
+                            } label: {
+                                Label(
+                                    copied ? "Copiado" : "Copiar diagnóstico",
+                                    systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc"
+                                )
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                            }
+                            .buttonStyle(NSV3PressStyle())
+                            .nsv3Glass(radius: 18)
+
+                            ShareLink(item: report) {
+                                Label("Compartir", systemImage: "square.and.arrow.up")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                            }
+                            .buttonStyle(NSV3PressStyle())
+                            .nsv3Glass(radius: 18)
+                            .disabled(report.isEmpty)
+                        }
+
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                Text("INFORME COMPLETO")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .tracking(1.1)
+                                    .foregroundStyle(.white.opacity(0.50))
+                                Spacer()
+                                Text("Incluye registro reciente")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.38))
+                            }
+                            Text(report.isEmpty ? "Preparando diagnóstico…" : report)
+                                .font(.system(size: 10.2, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.84))
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .nsv3Glass(radius: 22)
+
+                        Text("No incluye claves de licencia, tokens de sesión ni contraseñas. Puedes revisar el informe antes de compartirlo.")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.42))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(20)
+                    .padding(.bottom, 28)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cerrar") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        refreshReport()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Actualizar diagnóstico")
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .nsv3GlassPresentation()
+        .onAppear { refreshReport() }
+    }
+
+    private func infoTile(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 8.5, weight: .bold))
+                .tracking(0.9)
+                .foregroundStyle(.white.opacity(0.42))
+            Text(value)
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.84))
+                .lineLimit(2)
+                .minimumScaleFactor(0.76)
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+        .nsv3Glass(radius: 17)
+    }
+
+    private func refreshReport() {
+        report = NSV3DiagnosticReport.text()
+    }
+
+    private func copyReport() {
+        if report.isEmpty { refreshReport() }
+        UIPasteboard.general.string = report
+        copied = true
+        NSV3Haptics.success()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            copied = false
+        }
+    }
+}
+
 struct NSV3CompatibilityView: View {
     let accent: Color
     @Environment(\.appLanguage) private var language
@@ -2715,6 +2960,7 @@ struct NSV3CompatibilityView: View {
     @State private var appeared = false
     @State private var pulse = false
     @State private var showSandboxDiagnostics = false
+    @State private var showUniversalDiagnostics = false
 
     private let versions: [NSV3Version] = [
         NSV3Version(id: "iOS 17.0 – 18.7.1", detail: "Kernel · A10 no permitido en iOS 17", method: "kernel"),
@@ -2789,6 +3035,9 @@ struct NSV3CompatibilityView: View {
                     }
             }
             .environment(\.appLanguage, language)
+        }
+        .sheet(isPresented: $showUniversalDiagnostics) {
+            NSV3DiagnosticsSheet(accent: accent)
         }
     }
 
@@ -2954,6 +3203,14 @@ struct NSV3CompatibilityView: View {
                 .font(.system(size: 9.5))
                 .foregroundStyle(Color(red: 1.0, green: 0.92, blue: 0.84).opacity(0.78))
                 .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showUniversalDiagnostics = true
+            } label: {
+                Label("Diagnóstico universal: ver y copiar el registro", systemImage: "doc.on.doc")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color(red: 0.70, green: 0.92, blue: 1.0))
             if SandboxAccess.backend == .hotd0g {
                 Button {
                     showSandboxDiagnostics = true
@@ -3025,6 +3282,7 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.mediaRevision") private var mediaRevision = 0
     @AppStorage("nsv3.avatarRevision") private var avatarRevision = 0.0
     @State private var showDiscordLink = false
+    @State private var showDiagnostics = false
     @State private var discordDraft = ""
     @State private var discordBusy = false
     @State private var discordMessage = ""
@@ -3056,6 +3314,8 @@ struct NSV3SettingsView: View {
                 animationsRow
                 glassRow
                 backgroundSection
+                sectionLabel("SOPORTE", trailing: "REGISTRO")
+                diagnosticsRow
                 sectionLabel("INICIO DE SESIÓN", trailing: "LOGIN")
                 loginImageRow
                 autoLoginRow
@@ -3129,6 +3389,9 @@ struct NSV3SettingsView: View {
             }
             .presentationDetents([.medium])
             .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showDiagnostics) {
+            NSV3DiagnosticsSheet(accent: accent)
         }
         .sheet(isPresented: $showBackgroundPicker) {
             NSV3BackgroundPickerSheet(accent: accent)
@@ -3280,6 +3543,37 @@ struct NSV3SettingsView: View {
             avatarCropApplied = false
             avatarCropError = nil
         }
+    }
+
+    private var diagnosticsRow: some View {
+        Button {
+            showDiagnostics = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "stethoscope")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 34, height: 34)
+                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Diagnóstico y registro")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Ver y copiar el informe si algo falla")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.52))
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.36))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 21)
     }
 
     private var autoLoginRow: some View {
@@ -4820,10 +5114,13 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.49"
-    static let build = 49
+    static let version = "3.50"
+    static let build = 50
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
+        "Diagnóstico universal: en Ajustes, Compatibilidad y al fallar un parche se puede ver y copiar un informe con versión de iOS, dispositivo, backend, App Group, firma, últimos accesos y el motivo real del fallo. Funciona en todos los iOS, no solo en hotd0g.",
+        "Comunidad abre directamente en Resumen, rediseñado con vidrio líquido y accesos rápidos en mosaico. El menú lateral, los perfiles y las hojas usan cristal más transparente, bordes finos y esquinas amplias.",
+        "Chat: las burbujas cortas se ajustan al texto. El perfil del menú abre Apariencia de burbujas para elegir color, intensidad del vidrio y brillo exterior; se guarda en el iPhone.",
         "Chat de Comunidad renovado: burbujas transparentes de cristal líquido, conversación estilo WhatsApp, la misma ambientación en todas las secciones y sin rótulos de licencia ni de Supabase en la pantalla. La sincronización en la nube sigue activa y el acceso se valida con la sesión de Zyron.",
         "Para ver la vista previa de Holo, pulsa el centro de la tarjeta (la zona del nombre); púlsala de nuevo para ocultarla y no hace falta activar el parche. El interruptor derecho es el único que activa o desactiva. Holo armas sigue bajo revisión y conserva el aviso y la animación sobre el arma; Holo personaje muestra la silueta verde completa apuntando.",
         "Reduce el tiempo de espera del login y la activación de Zyron: 10 s por petición y 30 s total (antes 20 s y 120 s). Las descargas de parches mantienen un timeout largo.",
