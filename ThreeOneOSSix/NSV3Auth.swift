@@ -1203,16 +1203,47 @@ final class NSV3DiscordAuth: ObservableObject {
     }
 }
 
-struct NSV3BackgroundInfo: Identifiable {
+struct NSV3BackgroundInfo: Identifiable, Decodable {
     let id: String
     let label: String
     let fileId: String
     let sha256: String
     let byteCount: Int
+
+    init(id: String, label: String, fileId: String, sha256: String, byteCount: Int) {
+        self.id = id
+        self.label = label
+        self.fileId = fileId
+        self.sha256 = sha256
+        self.byteCount = byteCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, fileId, sha256, bytes
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        label = try values.decode(String.self, forKey: .label)
+        fileId = try values.decode(String.self, forKey: .fileId)
+        sha256 = try values.decode(String.self, forKey: .sha256)
+        byteCount = try values.decode(Int.self, forKey: .bytes)
+    }
+}
+
+private struct NSV3BackgroundManifest: Decodable {
+    let backgrounds: [NSV3BackgroundInfo]
+}
+
+private struct NSV3BannerManifest: Decodable {
+    let banners: [NSV3BackgroundInfo]
 }
 
 enum NSV3Backgrounds {
-    static let entries: [NSV3BackgroundInfo] = [
+    private static let catalogKey = "nsv3.catalog.backgrounds.raw"
+
+    static let fallbackEntries: [NSV3BackgroundInfo] = [
         NSV3BackgroundInfo(id: "TreeBanner", label: "Árbol blanco", fileId: "fil_87a8775d", sha256: "bcf854365d936cc92d534f4c0addc3d47cae7f7da54683a25ed73fbc4d992997", byteCount: 585535),
         NSV3BackgroundInfo(id: "eyesbanner", label: "Mirada", fileId: "fil_ed0485fe", sha256: "21ff902307a383fb85d142d9259409e909ab07f1483e8ed076844d4433a23e39", byteCount: 748774),
         NSV3BackgroundInfo(id: "cryingbanner", label: "Lágrimas", fileId: "fil_cc120e4e", sha256: "4f90f729d579845d9712b62dac159b1aea07ccf0f06f8a6d1ae14d6541b08fae", byteCount: 1197846),
@@ -1222,10 +1253,22 @@ enum NSV3Backgrounds {
         NSV3BackgroundInfo(id: "Banner4", label: "Flores azules", fileId: "fil_b805cab9", sha256: "83731aa037f781f203351092c97f7415fe8002fe26e7c957063fdbdd22318a92", byteCount: 2748830),
         NSV3BackgroundInfo(id: "Banner5", label: "Flores rojas", fileId: "fil_1dce4dc3", sha256: "5a0312d57e829404af78c8023cdfbfc96d27a502548be3c9240744b82b9e3427", byteCount: 6750684),
         NSV3BackgroundInfo(id: "Banner6", label: "Manos blancas", fileId: "fil_b78994e7", sha256: "4cb1a3f46d5d19896c18e0aa636353a278d8d2382e33e79b6b654cc0f726126d", byteCount: 511143),
-        NSV3BackgroundInfo(id: "Banner7", label: "Ojos azules", fileId: "fil_3ecc2c71", sha256: "6c34adcb9cbe2c6afe340c6e7259a197df24ba60927c5a1b3e60d10137ccf779", byteCount: 7716511),
+        NSV3BackgroundInfo(id: "Banner7", label: "Ojos azules", fileId: "fil_78b7f790", sha256: "6f45e9e4a95c1739220d217a042ed91f791c263d8ab9e2a3daa9a241f75b6243", byteCount: 13911928),
         NSV3BackgroundInfo(id: "Banner8", label: "Árbol blanco II", fileId: "fil_bf3d4369", sha256: "bcf854365d936cc92d534f4c0addc3d47cae7f7da54683a25ed73fbc4d992997", byteCount: 585535),
         NSV3BackgroundInfo(id: "Banner9", label: "Lágrimas blancas", fileId: "fil_e3af0e69", sha256: "37b9717e1605f71168e74c7c2414b0a77ce9bc6353c43d4250f1c0cb4f427b9e", byteCount: 1022366)
     ]
+
+    /// Catálogo publicado en Zyron. Si aún no se ha descargado o el manifiesto
+    /// no es válido, se conserva la lista incluida en la app.
+    static var entries: [NSV3BackgroundInfo] {
+        guard let raw = UserDefaults.standard.string(forKey: catalogKey),
+              let data = raw.data(using: .utf8),
+              let manifest = try? JSONDecoder().decode(NSV3BackgroundManifest.self, from: data),
+              !manifest.backgrounds.isEmpty else {
+            return fallbackEntries
+        }
+        return manifest.backgrounds
+    }
 
     static func directoryURL() -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
@@ -1233,7 +1276,11 @@ enum NSV3Backgrounds {
     }
 
     static func fileURL(for info: NSV3BackgroundInfo) -> URL? {
-        directoryURL()?.appendingPathComponent("\(info.id).gif")
+        fileURL(forID: info.id)
+    }
+
+    static func fileURL(forID id: String) -> URL? {
+        directoryURL()?.appendingPathComponent("\(id).gif")
     }
 
     static func isAvailable(_ info: NSV3BackgroundInfo) -> Bool {
@@ -1263,6 +1310,60 @@ enum NSV3Backgrounds {
         try? FileManager.default.removeItem(at: target)
         try FileManager.default.moveItem(at: temporary, to: target)
         return target
+    }
+
+    @MainActor
+    static func refreshCatalog(session: NSV3Session?) async {
+        guard let session else { return }
+        do {
+            let raw = try await NSV3Client.fetchVariable(name: "nsv3_backgrounds_manifest", session: session)
+            guard let data = raw.data(using: .utf8),
+                  let manifest = try? JSONDecoder().decode(NSV3BackgroundManifest.self, from: data),
+                  !manifest.backgrounds.isEmpty else { return }
+            UserDefaults.standard.set(raw, forKey: catalogKey)
+            UserDefaults.standard.set(
+                Date().timeIntervalSince1970,
+                forKey: "nsv3.backgroundCatalogRevision"
+            )
+        } catch {
+            // Se conserva el catálogo anterior; el fondo elegido sigue funcionando.
+        }
+    }
+}
+
+enum NSV3Banners {
+    private static let catalogKey = "nsv3.catalog.banners.raw"
+
+    static var entries: [NSV3BackgroundInfo] {
+        guard let raw = UserDefaults.standard.string(forKey: catalogKey),
+              let data = raw.data(using: .utf8),
+              let manifest = try? JSONDecoder().decode(NSV3BannerManifest.self, from: data),
+              !manifest.banners.isEmpty else {
+            return NSV3Backgrounds.entries
+        }
+        return manifest.banners
+    }
+
+    static func fileURL(for info: NSV3BackgroundInfo) -> URL? {
+        NSV3Backgrounds.fileURL(for: info)
+    }
+
+    @MainActor
+    static func refreshCatalog(session: NSV3Session?) async {
+        guard let session else { return }
+        do {
+            let raw = try await NSV3Client.fetchVariable(name: "nsv3_banners_manifest", session: session)
+            guard let data = raw.data(using: .utf8),
+                  let manifest = try? JSONDecoder().decode(NSV3BannerManifest.self, from: data),
+                  !manifest.banners.isEmpty else { return }
+            UserDefaults.standard.set(raw, forKey: catalogKey)
+            UserDefaults.standard.set(
+                Date().timeIntervalSince1970,
+                forKey: "nsv3.bannerCatalogRevision"
+            )
+        } catch {
+            // Si el manifiesto de banners falla se usan los fondos animados.
+        }
     }
 }
 

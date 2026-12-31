@@ -10,6 +10,7 @@ struct NSV3CommunityAPIError: LocalizedError {
 struct NSV3CommunityRemoteProfile: Codable {
     let id: String
     let displayName: String
+    let username: String?
     let role: String
     let bio: String
     let messagesCount: Int
@@ -121,10 +122,12 @@ enum NSV3CommunityAPI {
     static func updateProfile(
         session: NSV3Session,
         displayName: String? = nil,
+        username: String? = nil,
         bio: String? = nil
     ) async throws -> NSV3CommunityProfileResponse {
         var extra: [String: Any] = [:]
         if let displayName { extra["displayName"] = displayName }
+        if let username { extra["username"] = username }
         if let bio { extra["bio"] = bio }
         return try await perform(action: "update_profile", session: session, extra: extra)
     }

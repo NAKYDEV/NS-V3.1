@@ -77,6 +77,532 @@ struct NSV3BannerArt: View {
     }
 }
 
+/// Banner del perfil y de la tarjeta de Ajustes. Si hay un banner animado de
+/// Zyron seleccionado se dibuja como GIF; si no, usa la imagen local. El
+/// tamaño, zoom y posición se guardan por separado del fondo de la app.
+struct NSV3ProfileBannerView: View {
+    let accent: Color
+    let colors: [Color]
+    var cornerRadius: CGFloat = 24
+
+    @AppStorage("nsv3.profileBanner.assetId") private var assetID = ""
+    @AppStorage("nsv3.profileBanner.height") private var bannerHeight = 152.0
+    @AppStorage("nsv3.profileBanner.zoom") private var bannerZoom = 1.0
+    @AppStorage("nsv3.profileBanner.offsetX") private var bannerOffsetX = 0.0
+    @AppStorage("nsv3.profileBanner.offsetY") private var bannerOffsetY = 0.0
+    @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
+    @AppStorage("nsv3.bannerCatalogRevision") private var bannerCatalogRevision = 0.0
+    @AppStorage("nsv3.animations") private var animations = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var clampedHeight: CGFloat {
+        CGFloat(min(max(bannerHeight, 100), 214))
+    }
+
+    private var assetURL: URL? {
+        _ = bannerCatalogRevision
+        guard !assetID.isEmpty,
+              let url = NSV3Backgrounds.fileURL(forID: assetID),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        return url
+    }
+
+    private var localImage: UIImage? {
+        guard let data = NSV3ProfileStore.bannerData() else { return nil }
+        return NSV3GIFLoader.animatedImage(data: data) ?? UIImage(data: data)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(
+                    colors: colors,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                if let url = assetURL {
+                    NSV3GIFBackgroundView(url: url, animated: animations && !reduceMotion)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(CGFloat(bannerZoom))
+                        .offset(
+                            x: CGFloat(bannerOffsetX) * proxy.size.width,
+                            y: CGFloat(bannerOffsetY) * proxy.size.height
+                        )
+                } else if let image = localImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .scaleEffect(CGFloat(bannerZoom))
+                        .offset(
+                            x: CGFloat(bannerOffsetX) * proxy.size.width,
+                            y: CGFloat(bannerOffsetY) * proxy.size.height
+                        )
+                }
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.10),
+                        Color.clear,
+                        Color.black.opacity(0.34)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .allowsHitTesting(false)
+                Circle()
+                    .fill(Color.white.opacity(0.16))
+                    .frame(width: 130, height: 130)
+                    .blur(radius: 34)
+                    .offset(x: -proxy.size.width * 0.30, y: -54)
+                    .allowsHitTesting(false)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .clipped()
+        }
+        .frame(height: clampedHeight)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.56), Color.white.opacity(0.08)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.8
+                )
+        )
+        .shadow(color: .black.opacity(0.22), radius: 15, x: 0, y: 8)
+        .id(bannerRevision)
+        .accessibilityLabel(NSV3CommunityText.s("Banner de perfil", "Profile banner"))
+    }
+}
+
+struct NSV3ProfileBannerEditorSheet: View {
+    let accent: Color
+    @EnvironmentObject private var auth: NSV3AuthSession
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("nsv3.profileBanner.assetId") private var assetID = ""
+    @AppStorage("nsv3.profileBanner.height") private var bannerHeight = 152.0
+    @AppStorage("nsv3.profileBanner.zoom") private var bannerZoom = 1.0
+    @AppStorage("nsv3.profileBanner.offsetX") private var bannerOffsetX = 0.0
+    @AppStorage("nsv3.profileBanner.offsetY") private var bannerOffsetY = 0.0
+    @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
+    @AppStorage("nsv3.bannerCatalogRevision") private var bannerCatalogRevision = 0.0
+    @State private var photoItem: PhotosPickerItem?
+    @State private var downloadingID = ""
+    @State private var message = ""
+    private let sizeValues: [Double] = [112, 152, 196]
+    private let columns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
+
+    private var banners: [NSV3BackgroundInfo] {
+        _ = bannerCatalogRevision
+        return NSV3Banners.entries
+    }
+
+    private var hasBanner: Bool {
+        !assetID.isEmpty || NSV3ProfileStore.bannerData() != nil
+    }
+
+    private func sizeTitle(_ value: Double) -> String {
+        switch value {
+        case 112: return NSV3CommunityText.s("Compacto", "Compact")
+        case 196: return NSV3CommunityText.s("Grande", "Large")
+        default: return NSV3CommunityText.s("Estándar", "Standard")
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NSV3LiquidSheetBackground(accent: accent)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(NSV3CommunityText.s("BANNER DE PERFIL", "PROFILE BANNER"))
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(1.15)
+                                .foregroundStyle(accent)
+                            Text(NSV3CommunityText.s("Tu banner, a tu manera", "Your banner, your way"))
+                                .font(.system(size: 27, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text(NSV3CommunityText.s(
+                                "Elige el tamaño, ajusta el encuadre y usa una foto de tu galería o un banner animado de Zyron. Se ve en tu perfil y en Ajustes.",
+                                "Choose the height, adjust the framing and use a photo from your gallery or an animated Zyron banner. It appears in your profile and Settings."
+                            ))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        NSV3ProfileBannerView(
+                            accent: accent,
+                            colors: [accent, Color(red: 0.36, green: 0.33, blue: 0.96)],
+                            cornerRadius: 26
+                        )
+
+                        sizeSection
+                        framingSection
+                        gallerySection
+                        zyronSection
+
+                        if hasBanner {
+                            Button {
+                                NSV3ProfileStore.resetBanner()
+                                assetID = ""
+                                bannerZoom = 1
+                                bannerOffsetX = 0
+                                bannerOffsetY = 0
+                                bannerRevision = Date().timeIntervalSince1970
+                                message = NSV3CommunityText.s("Banner quitado.", "Banner removed.")
+                                NSV3Haptics.light()
+                            } label: {
+                                Label(
+                                    NSV3CommunityText.s("Quitar banner", "Remove banner"),
+                                    systemImage: "trash.fill"
+                                )
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.78))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 11)
+                                .background(Color.white.opacity(0.055), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+                            }
+                            .buttonStyle(NSV3PressStyle())
+                        }
+
+                        if !message.isEmpty {
+                            Text(message)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(20)
+                    .padding(.bottom, 28)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(NSV3CommunityText.s("Listo", "Done")) { dismiss() }
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .nsv3GlassPresentation()
+        .onChange(of: photoItem) { item in
+            guard let item else { return }
+            Task { @MainActor in
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      UIImage(data: data) != nil else {
+                    message = NSV3CommunityText.s(
+                        "Elige una imagen válida para el banner.",
+                        "Choose a valid image for the banner."
+                    )
+                    photoItem = nil
+                    return
+                }
+                do {
+                    try NSV3ProfileStore.saveBanner(data)
+                    assetID = ""
+                    bannerZoom = 1
+                    bannerOffsetX = 0
+                    bannerOffsetY = 0
+                    bannerRevision = Date().timeIntervalSince1970
+                    message = NSV3CommunityText.s(
+                        "Foto guardada como banner. Ajusta ahora el tamaño y el encuadre.",
+                        "Photo saved as your banner. Adjust the height and framing now."
+                    )
+                    NSV3Haptics.success()
+                } catch {
+                    message = NSV3CommunityText.s(
+                        "No se pudo guardar la imagen.",
+                        "The image could not be saved."
+                    )
+                }
+                photoItem = nil
+            }
+        }
+        .task {
+            await NSV3Banners.refreshCatalog(session: auth.session)
+        }
+    }
+
+    private var sizeSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            editorLabel(NSV3CommunityText.s("TAMAÑO DEL BANNER", "BANNER HEIGHT"))
+            HStack(spacing: 7) {
+                ForEach(sizeValues, id: \.self) { value in
+                    let selected = abs(bannerHeight - value) < 1
+                    Button {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                            bannerHeight = value
+                        }
+                        NSV3Haptics.light()
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(sizeTitle(value))
+                                .font(.system(size: 11.5, weight: .bold))
+                            Text("\(Int(value)) pt")
+                                .font(.system(size: 9, weight: .medium))
+                                .opacity(0.62)
+                        }
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            Capsule().fill(selected ? accent.opacity(0.72) : Color.white.opacity(0.055))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(
+                                Color.white.opacity(selected ? 0.30 : 0.10),
+                                lineWidth: 0.7
+                            )
+                        )
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                }
+            }
+        }
+    }
+
+    private var framingSection: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                editorLabel(NSV3CommunityText.s("ENCUADRE", "FRAMING"))
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        bannerZoom = 1
+                        bannerOffsetX = 0
+                        bannerOffsetY = 0
+                    }
+                    NSV3Haptics.light()
+                } label: {
+                    Text(NSV3CommunityText.s("Restablecer", "Reset"))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            sliderRow(
+                title: NSV3CommunityText.s("Zoom", "Zoom"),
+                value: String(format: "%.2f×", bannerZoom),
+                binding: $bannerZoom,
+                range: 1.0...2.6
+            )
+            sliderRow(
+                title: NSV3CommunityText.s("Posición horizontal", "Horizontal position"),
+                value: String(format: "%.0f%%", bannerOffsetX * 100),
+                binding: $bannerOffsetX,
+                range: -0.8...0.8
+            )
+            sliderRow(
+                title: NSV3CommunityText.s("Posición vertical", "Vertical position"),
+                value: String(format: "%.0f%%", bannerOffsetY * 100),
+                binding: $bannerOffsetY,
+                range: -0.8...0.8
+            )
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7)
+        )
+    }
+
+    private var gallerySection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            editorLabel(NSV3CommunityText.s("DESDE TU GALERÍA", "FROM YOUR GALLERY"))
+            PhotosPicker(selection: $photoItem, matching: .images) {
+                HStack(spacing: 10) {
+                    Image(systemName: "photo.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(accent.opacity(0.62), in: Circle())
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(NSV3CommunityText.s("Elegir una foto", "Choose a photo"))
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text(NSV3CommunityText.s(
+                            "Se guarda en este dispositivo.",
+                            "Saved on this device."
+                        ))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.48))
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.42))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7)
+                )
+            }
+            .buttonStyle(NSV3PressStyle())
+        }
+    }
+
+    private var zyronSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                editorLabel(NSV3CommunityText.s("BANNERS ANIMADOS · ZYRON", "ANIMATED BANNERS · ZYRON"))
+                Spacer()
+                Text("\(banners.count)")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(banners) { banner in
+                    bannerTile(banner)
+                }
+            }
+            Text(NSV3CommunityText.s(
+                "Se descargan desde Zyron al elegirlos y quedan disponibles sin conexión. Puedes subir más a Zyron sin recompilar.",
+                "They download from Zyron when selected and stay available offline. You can upload more to Zyron without rebuilding."
+            ))
+            .font(.system(size: 9.5))
+            .foregroundStyle(.white.opacity(0.42))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func bannerTile(_ banner: NSV3BackgroundInfo) -> some View {
+        let selected = assetID == banner.id
+        let loading = downloadingID == banner.id
+        return Button {
+            guard downloadingID.isEmpty else { return }
+            Task { await useZyron(banner) }
+        } label: {
+            ZStack(alignment: .bottomLeading) {
+                NSV3BackgroundThumbnail(info: banner, accent: accent, animated: selected)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 88)
+                    .clipped()
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.76)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+                Text(banner.label)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 7)
+                if loading {
+                    NSV3GlassSpinner(size: 18, lineWidth: 2.0)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                } else if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 88)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(
+                        selected ? accent : Color.white.opacity(0.14),
+                        lineWidth: selected ? 2 : 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(!downloadingID.isEmpty)
+    }
+
+    private func editorLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold))
+            .tracking(1.05)
+            .foregroundStyle(.white.opacity(0.46))
+    }
+
+    private func sliderRow(
+        title: String,
+        value: String,
+        binding: Binding<Double>,
+        range: ClosedRange<Double>
+    ) -> some View {
+        VStack(spacing: 5) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                Spacer()
+                Text(value)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.56))
+            }
+            Slider(value: binding, in: range)
+                .tint(accent)
+        }
+    }
+
+    @MainActor
+    private func useZyron(_ banner: NSV3BackgroundInfo) async {
+        guard let session = auth.session else {
+            message = NSV3CommunityText.s(
+                "Inicia sesión para descargar banners de Zyron.",
+                "Sign in to download banners from Zyron."
+            )
+            return
+        }
+        downloadingID = banner.id
+        message = ""
+        defer { downloadingID = "" }
+        do {
+            _ = try await NSV3Backgrounds.download(banner, session: session)
+            assetID = banner.id
+            bannerZoom = 1
+            bannerOffsetX = 0
+            bannerOffsetY = 0
+            bannerRevision = Date().timeIntervalSince1970
+            message = NSV3CommunityText.s(
+                "«\(banner.label)» se usará como banner animado de tu perfil.",
+                "“\(banner.label)” will be used as your animated profile banner."
+            )
+            NSV3Haptics.success()
+        } catch {
+            message = NSV3CommunityText.s(
+                "No se pudo descargar el banner: \(error.localizedDescription)",
+                "The banner could not be downloaded: \(error.localizedDescription)"
+            )
+        }
+    }
+}
+
 struct NSV3LiquidSheetBackground: View {
     let accent: Color
 
@@ -301,10 +827,18 @@ struct NSV3CommunityMenuDrawer: View {
     let onBubbleSettings: () -> Void
 
     @AppStorage("nsv3.profileName") private var profileName = ""
+    @AppStorage("nsv3.username") private var username = ""
 
     private var displayName: String {
         let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? "YourName" : value
+    }
+
+    private var usernameLine: String {
+        let value = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty
+            ? NSV3CommunityText.s("Perfil de Comunidad", "Community profile")
+            : "@\(value)"
     }
 
     var body: some View {
@@ -312,27 +846,15 @@ struct NSV3CommunityMenuDrawer: View {
             HStack(spacing: 9) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color(red: 0.41, green: 1.0, blue: 0.82),
-                                    Color(red: 0.55, green: 0.49, blue: 1.0),
-                                    Color(red: 0.24, green: 0.95, blue: 0.56)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(red: 0.04, green: 0.06, blue: 0.12))
-                        .padding(6)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
-                                .padding(6)
-                        )
+                        .fill(Color.white.opacity(0.075))
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.8)
+                    Image("NSV3Logo")
+                        .resizable()
+                        .scaledToFit()
+                        .padding(3)
                 }
-                .frame(width: 32, height: 32)
+                .frame(width: 36, height: 36)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("NS V3")
@@ -379,7 +901,7 @@ struct NSV3CommunityMenuDrawer: View {
                                 .font(.system(size: 12.5, weight: .bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
-                            Text(NSV3CommunityText.s("Miembro verificado", "Verified member"))
+                            Text(usernameLine)
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(.white.opacity(0.50))
                         }
@@ -581,6 +1103,7 @@ struct NSV3CommunityMember: Identifiable {
     let achievements: Int
     let joined: String
     var rawRole: String = "member"
+    var username: String = ""
 
     var initials: String {
         let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
@@ -797,6 +1320,7 @@ final class NSV3CommunityModel: ObservableObject {
 
     var ownRole: String { ownProfile?.role ?? "member" }
     var ownDisplayName: String { ownProfile?.displayName ?? NSV3CommunityText.s("Miembro NS V3", "NS V3 member") }
+    var ownUsername: String { ownProfile?.username ?? "" }
     var ownMessagesCount: Int { ownProfile?.messagesCount ?? 0 }
     var ownGuidesCount: Int { ownProfile?.guidesCount ?? 0 }
     var canWriteReadOnlyChannels: Bool {
@@ -912,6 +1436,7 @@ final class NSV3CommunityModel: ObservableObject {
             )
             ownProfileID = response.profile.id
             ownProfile = response.profile
+            persistUsername(response.profile.username)
             members["me"] = makeMember(response.profile, key: "me")
             isConnected = true
             connectionError = nil
@@ -935,6 +1460,31 @@ final class NSV3CommunityModel: ObservableObject {
             )
             ownProfile = response.profile
             ownProfileID = response.profile.id
+            persistUsername(response.profile.username)
+            members["me"] = makeMember(response.profile, key: "me")
+            isConnected = true
+            connectionError = nil
+            return nil
+        } catch {
+            return friendlyMessage(error)
+        }
+    }
+
+    func updateUsername(session: NSV3Session?, username: String) async -> String? {
+        guard let session else {
+            return NSV3CommunityText.s(
+                "Inicia sesión para cambiar tu @usuario.",
+                "Sign in to change your @username."
+            )
+        }
+        do {
+            let response = try await NSV3CommunityAPI.updateProfile(
+                session: session,
+                username: username
+            )
+            ownProfile = response.profile
+            ownProfileID = response.profile.id
+            persistUsername(response.profile.username)
             members["me"] = makeMember(response.profile, key: "me")
             isConnected = true
             connectionError = nil
@@ -1012,6 +1562,7 @@ final class NSV3CommunityModel: ObservableObject {
     private func apply(_ response: NSV3CommunityBootstrapResponse) {
         ownProfileID = response.profile.id
         ownProfile = response.profile
+        persistUsername(response.profile.username)
         var mappedMembers: [String: NSV3CommunityMember] = [:]
         for remote in response.profiles {
             let key = remote.id == response.profile.id ? "me" : remote.id
@@ -1055,8 +1606,13 @@ final class NSV3CommunityModel: ObservableObject {
             guides: remote.guidesCount,
             achievements: 0,
             joined: joinedLabel(remote.createdAt),
-            rawRole: remote.role
+            rawRole: remote.role,
+            username: remote.username ?? ""
         )
+    }
+
+    private func persistUsername(_ username: String?) {
+        UserDefaults.standard.set(username ?? "", forKey: "nsv3.username")
     }
 
     private func roleLabel(_ role: String) -> String {
@@ -1137,13 +1693,15 @@ final class NSV3CommunityModel: ObservableObject {
         return [
             response.profile.id,
             response.profile.displayName,
+            response.profile.username ?? "",
             String(response.profile.messagesCount),
             String(response.profile.guidesCount),
             String(response.messages.count),
             lastMessage?.id ?? "",
             String(response.progress.count),
             lastProgress?.tutorialId ?? "",
-            String(response.profiles.count)
+            String(response.profiles.count),
+            response.profiles.compactMap { $0.username }.joined(separator: ",")
         ].joined(separator: "|")
     }
 
@@ -1579,6 +2137,8 @@ struct NSV3CommunityPageHeader: View {
 struct NSV3CommunityView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var auth: NSV3AuthSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("nsv3.animations") private var animations = true
     @AppStorage("nsv3.profileName") private var profileName = ""
     @ObservedObject var model: NSV3CommunityModel
     let accent: Color
@@ -1593,13 +2153,29 @@ struct NSV3CommunityView: View {
         return String((value.isEmpty ? "YourName" : value).prefix(40))
     }
 
+    private var sectionAnimation: Animation? {
+        guard animations, !reduceMotion else { return nil }
+        return .spring(response: 0.46, dampingFraction: 0.86)
+    }
+
+    private var sectionTransition: AnyTransition {
+        guard animations, !reduceMotion else { return .identity }
+        return .asymmetric(
+            insertion: .move(edge: .trailing).combined(with: .opacity),
+            removal: .move(edge: .leading).combined(with: .opacity)
+        )
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             content
+                .id(section)
+                .transition(sectionTransition)
             if showMenu {
                 menuOverlay
             }
         }
+        .animation(sectionAnimation, value: section)
         .accessibilityIdentifier("nsv3.community.root")
         .onChange(of: section) { _ in
             if showMenu {
@@ -1690,7 +2266,12 @@ struct NSV3CommunityView: View {
                 model: model,
                 accent: accent,
                 onOpenMenu: openMenu,
-                onSelectSection: { section = $0 },
+                onSelectSection: { newSection in
+                    NSV3Haptics.light()
+                    withAnimation(sectionAnimation) {
+                        section = newSection
+                    }
+                },
                 onSelectGuide: { model.selectedGuide = $0 },
                 onOpenProfile: { model.profile = NSV3CommunityProfileRequest(id: $0) }
             )
@@ -4350,21 +4931,16 @@ struct NSV3CommunityProfileGuideSheet: View {
 
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.avatarRevision") private var avatarRevision = 0.0
-    @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
     @State private var name = ""
+    @State private var username = ""
     @State private var avatarItem: PhotosPickerItem?
-    @State private var bannerItem: PhotosPickerItem?
     @State private var pickedAvatar: Data?
-    @State private var pickedBanner: Data?
+    @State private var showBannerEditor = false
     @State private var busy = false
     @State private var errorMessage: String?
 
     private var previewAvatarData: Data? {
         pickedAvatar ?? NSV3ProfileStore.avatarData()
-    }
-
-    private var previewBannerData: Data? {
-        pickedBanner ?? NSV3ProfileStore.bannerData()
     }
 
     var body: some View {
@@ -4382,8 +4958,8 @@ struct NSV3CommunityProfileGuideSheet: View {
                                 .font(.system(size: 31, weight: .heavy, design: .rounded))
                                 .foregroundStyle(.white)
                             Text(NSV3CommunityText.s(
-                                "Elige tu nombre, tu foto y tu banner. Puedes usar los valores actuales y cambiarlos después.",
-                                "Choose your name, photo and banner. You can keep the current values and change them later."
+                                "Elige tu nombre, tu @usuario, tu foto y tu banner. Puedes usar los valores actuales y cambiarlos después.",
+                                "Choose your name, @username, photo and banner. You can keep the current values and change them later."
                             ))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.60))
@@ -4417,6 +4993,37 @@ struct NSV3CommunityProfileGuideSheet: View {
                             Text(NSV3CommunityText.s(
                                 "Los nombres oficiales y las variantes parecidas están reservados en la comunidad.",
                                 "Official names and similar variants are reserved in the community."
+                            ))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.42))
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(NSV3CommunityText.s("@USUARIO", "@USERNAME"))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .tracking(1.1)
+                                .foregroundStyle(.white.opacity(0.46))
+                            TextField(NSV3CommunityText.s("tu_usuario", "your_username"), text: $username)
+                                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .tint(accent)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .keyboardType(.asciiCapable)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                        .fill(Color.white.opacity(0.065))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.7)
+                                )
+                            Text(NSV3CommunityText.s(
+                                "De 3 a 20 letras minúsculas, números o guion bajo. Es único y sirve para identificar tu cuenta en los roles.",
+                                "3 to 20 lowercase letters, numbers or underscores. It is unique and identifies your account for roles."
                             ))
                             .font(.system(size: 9.5))
                             .foregroundStyle(.white.opacity(0.42))
@@ -4489,9 +5096,16 @@ struct NSV3CommunityProfileGuideSheet: View {
         .presentationDragIndicator(.visible)
         .nsv3GlassPresentation()
         .interactiveDismissDisabled()
+        .sheet(isPresented: $showBannerEditor) {
+            NSV3ProfileBannerEditorSheet(accent: accent)
+                .environmentObject(auth)
+        }
         .onAppear {
             if name.isEmpty {
                 name = model.ownDisplayName
+            }
+            if username.isEmpty {
+                username = model.ownUsername
             }
         }
         .onChange(of: avatarItem) { item in
@@ -4504,16 +5118,6 @@ struct NSV3CommunityProfileGuideSheet: View {
                 avatarItem = nil
             }
         }
-        .onChange(of: bannerItem) { item in
-            guard let item else { return }
-            Task { @MainActor in
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   UIImage(data: data) != nil {
-                    pickedBanner = data
-                }
-                bannerItem = nil
-            }
-        }
     }
 
     private var bannerPicker: some View {
@@ -4523,18 +5127,18 @@ struct NSV3CommunityProfileGuideSheet: View {
                 .tracking(1.1)
                 .foregroundStyle(.white.opacity(0.46))
             ZStack(alignment: .topTrailing) {
-                NSV3BannerArt(
-                    imageData: previewBannerData,
+                NSV3ProfileBannerView(
+                    accent: accent,
                     colors: [accent, Color(red: 0.32, green: 0.36, blue: 0.96)],
-                    height: 136,
                     cornerRadius: 24
                 )
-                PhotosPicker(selection: $bannerItem, matching: .images) {
+                Button {
+                    showBannerEditor = true
+                    NSV3Haptics.light()
+                } label: {
                     Label(
-                        previewBannerData == nil
-                            ? NSV3CommunityText.s("Elegir banner", "Choose banner")
-                            : NSV3CommunityText.s("Cambiar banner", "Change banner"),
-                        systemImage: "photo.fill"
+                        NSV3CommunityText.s("Editar banner", "Edit banner"),
+                        systemImage: "slider.horizontal.3"
                     )
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(.white)
@@ -4603,14 +5207,24 @@ struct NSV3CommunityProfileGuideSheet: View {
                     return
                 }
             }
+            let normalizedUsername = username
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "@", with: "")
+                .lowercased()
+            if !normalizedUsername.isEmpty, normalizedUsername != model.ownUsername {
+                if let message = await model.updateUsername(
+                    session: auth.session,
+                    username: normalizedUsername
+                ) {
+                    errorMessage = message
+                    busy = false
+                    return
+                }
+            }
             do {
                 if let pickedAvatar {
                     try NSV3ProfileStore.saveAvatar(pickedAvatar)
                     avatarRevision = Date().timeIntervalSince1970
-                }
-                if let pickedBanner {
-                    try NSV3ProfileStore.saveBanner(pickedBanner)
-                    bannerRevision = Date().timeIntervalSince1970
                 }
             } catch {
                 errorMessage = NSV3CommunityText.s(
@@ -4645,12 +5259,14 @@ struct NSV3CommunityProfileSheet: View {
     var onSetRole: ((String) async -> String?)? = nil
     var onBubbleSettings: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var auth: NSV3AuthSession
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.verified") private var discordVerified = false
     @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
     @State private var effectiveRole = "member"
     @State private var roleBusy = false
     @State private var roleError: String?
+    @State private var showBannerEditor = false
 
     private var isMe: Bool { memberID == "me" }
 
@@ -4716,13 +5332,33 @@ struct NSV3CommunityProfileSheet: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     ZStack(alignment: .bottomLeading) {
-                        NSV3BannerArt(
-                            imageData: isMe ? NSV3ProfileStore.bannerData() : nil,
+                        NSV3ProfileBannerView(
+                            accent: accent,
                             colors: bannerColors,
-                            height: 112,
                             cornerRadius: 24
                         )
                         .id(bannerRevision)
+                        .overlay(alignment: .topTrailing) {
+                            if isMe {
+                                Button {
+                                    showBannerEditor = true
+                                    NSV3Haptics.light()
+                                } label: {
+                                    Label(
+                                        NSV3CommunityText.s("Editar banner", "Edit banner"),
+                                        systemImage: "slider.horizontal.3"
+                                    )
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 7)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
+                                }
+                                .buttonStyle(NSV3PressStyle())
+                                .padding(10)
+                            }
+                        }
                         NSV3CommunityAvatar(memberID: memberID, size: 76, member: member)
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.72), lineWidth: 1.5))
                             .shadow(color: .black.opacity(0.30), radius: 13, x: 0, y: 7)
@@ -4751,6 +5387,12 @@ struct NSV3CommunityProfileSheet: View {
                             Spacer(minLength: 2)
                         }
                         .padding(.top, 43)
+                        if !member.username.isEmpty {
+                            Text("@\(member.username)")
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(accent.opacity(0.90))
+                                .lineLimit(1)
+                        }
                         Text(member.bio)
                             .font(.system(size: 12))
                             .foregroundStyle(.white.opacity(0.62))
@@ -4785,6 +5427,13 @@ struct NSV3CommunityProfileSheet: View {
                             Text(NSV3CommunityText.s("ROL EN LA COMUNIDAD", "COMMUNITY ROLE"))
                                 .font(.system(size: 9.5, weight: .bold))
                                 .tracking(1.05)
+                            Spacer(minLength: 4)
+                            if !member.username.isEmpty {
+                                Text("@\(member.username)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.white.opacity(0.56))
+                                    .lineLimit(1)
+                            }
                         }
                         .foregroundStyle(.white.opacity(0.50))
                         HStack(spacing: 7) {
@@ -4860,6 +5509,10 @@ struct NSV3CommunityProfileSheet: View {
         .presentationDetents([.fraction(0.78)])
         .presentationDragIndicator(.visible)
         .nsv3GlassPresentation()
+        .sheet(isPresented: $showBannerEditor) {
+            NSV3ProfileBannerEditorSheet(accent: accent)
+                .environmentObject(auth)
+        }
         .onAppear {
             effectiveRole = member.rawRole
         }
