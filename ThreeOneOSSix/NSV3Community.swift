@@ -2073,7 +2073,17 @@ final class NSV3CommunityModel: ObservableObject {
     private func cacheSignature(for response: NSV3CommunityBootstrapResponse) -> String {
         let lastMessage = response.messages.last
         let lastProgress = response.progress.last
-        return [
+        let mediaSignature = response.profiles.reduce(into: [String]()) { result, profile in
+            result.append([
+                profile.id,
+                profile.avatarURL ?? "",
+                profile.bannerURL ?? "",
+                profile.bannerAssetId ?? "",
+                profile.bubbleTheme ?? "",
+                String(profile.bubbleGlass ?? 0)
+            ].joined(separator: ":"))
+        }.joined(separator: ";")
+        var parts: [String] = [
             response.profile.id,
             response.profile.displayName,
             response.profile.username ?? "",
@@ -2088,11 +2098,10 @@ final class NSV3CommunityModel: ObservableObject {
             response.profile.avatarURL ?? "",
             response.profile.bannerURL ?? "",
             response.profile.bannerAssetId ?? "",
-            response.profile.bubbleTheme ?? "",
-            response.profiles.map {
-                "\($0.id):\($0.avatarURL ?? ""):\($0.bannerURL ?? ""):\($0.bannerAssetId ?? ""):\($0.bubbleTheme ?? ""):\($0.bubbleGlass ?? 0)"
-            }.joined(separator: ";")
-        ].joined(separator: "|")
+            response.profile.bubbleTheme ?? ""
+        ]
+        parts.append(mediaSignature)
+        return parts.joined(separator: "|")
     }
 
     private func loadCachedBootstrap() {
@@ -3756,7 +3765,7 @@ struct NSV3CommunityChatView: View {
         } else {
             appearance = .standard
         }
-        NSV3ChatBubbleContent(
+        return NSV3ChatBubbleContent(
             text: message.text,
             time: message.time,
             mine: mine,
