@@ -4803,11 +4803,11 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.47"
-    static let build = 47
+    static let version = "3.48"
+    static let build = 48
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Comunidad llega a NS V3: sustituye a Música en la barra inferior, abre en Chat y usa el menú de la esquina para entrar en Resumen, Chat, Kit, Guías, Música y tu perfil. Inicio muestra un mini reproductor para pausar la música al instante. En esta primera entrega el chat es una vista previa local; Supabase ya está creado y se conectará en la siguiente fase.",
+        "Comunidad ya está conectada a Supabase: el Chat real, los perfiles y el progreso de las Guías se guardan en la nube y se actualizan solos. El acceso sigue validándose con tu licencia de Zyron. Inicio mantiene el mini reproductor para pausar la música al instante.",
         "Para ver la vista previa de Holo, pulsa el centro de la tarjeta (la zona del nombre); púlsala de nuevo para ocultarla y no hace falta activar el parche. El interruptor derecho es el único que activa o desactiva. Holo armas sigue bajo revisión y conserva el aviso y la animación sobre el arma; Holo personaje muestra la silueta verde completa apuntando.",
         "Reduce el tiempo de espera del login y la activación de Zyron: 10 s por petición y 30 s total (antes 20 s y 120 s). Las descargas de parches mantienen un timeout largo.",
         "hotd0g: el reintento de carrier baja de 60 a 30 segundos para recuperar el acceso antes.",
@@ -5133,7 +5133,7 @@ struct NSV3HomeView: View {
             detailTitle: "Nuevas funciones · v\(NSV3Release.version)",
             paragraphs: [
                 "Estos son los cambios incluidos en esta actualización.",
-                "Comunidad reemplaza a Música en la barra inferior: abre en Chat, muestra un menú en la esquina con Resumen, Chat, Kit, Guías y Música, y reúne el perfil público. En Inicio tienes un mini reproductor para pausar la música al instante. El chat de esta primera entrega es una vista previa local.",
+                "Comunidad ya está conectada a Supabase: Chat, perfiles y progreso de Guías se guardan en la nube. El acceso se valida con la sesión de Zyron. En Inicio tienes un mini reproductor para pausar la música al instante.",
                 "Para ver la vista previa de una tarjeta Holo, pulsa su centro (la zona del nombre); púlsala de nuevo para ocultarla. El interruptor de la derecha es el único que activa o desactiva el parche."
             ],
             bullets: NSV3Release.highlights,

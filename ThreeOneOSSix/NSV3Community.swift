@@ -417,13 +417,22 @@ struct NSV3CommunityMessage: Identifiable, Equatable {
     let memberID: String
     let time: String
     let text: String
+    let fallbackName: String?
 
-    init(id: UUID = UUID(), channel: NSV3CommunityChannel, memberID: String, time: String, text: String) {
+    init(
+        id: UUID = UUID(),
+        channel: NSV3CommunityChannel,
+        memberID: String,
+        time: String,
+        text: String,
+        fallbackName: String? = nil
+    ) {
         self.id = id
         self.channel = channel
         self.memberID = memberID
         self.time = time
         self.text = text
+        self.fallbackName = fallbackName
     }
 }
 
@@ -543,8 +552,10 @@ struct NSV3CommunityProfileRequest: Identifiable, Equatable {
     let id: String
 }
 
+@MainActor
 final class NSV3CommunityModel: ObservableObject {
-    @Published var messages: [NSV3CommunityMessage] = NSV3CommunityDemo.initialMessages
+    @Published var messages: [NSV3CommunityMessage] = []
+    @Published var members: [String: NSV3CommunityMember] = [:]
     @Published var chatChannel: NSV3CommunityChannel = .general
     @Published var chatDraft = ""
     @Published var featuredIndex = 0
@@ -556,22 +567,241 @@ final class NSV3CommunityModel: ObservableObject {
     @Published var blockedTool: NSV3KitTool?
     @Published var profile: NSV3CommunityProfileRequest?
 
+    @Published var isConnected = false
+    @Published var isConnecting = false
+    @Published var isSending = false
+    @Published var connectionError: String?
+    @Published var sendError: String?
+    @Published var progressError: String?
+    @Published var updatingTutorialIDs: Set<String> = []
+
+    private(set) var ownProfileID: String?
+    private var ownProfile: NSV3CommunityRemoteProfile?
+    private var isRefreshing = false
+
     func messages(for channel: NSV3CommunityChannel) -> [NSV3CommunityMessage] {
         messages.filter { $0.channel == channel }
     }
 
-    func sendMessage(memberID: String = "me") {
+    func member(_ id: String) -> NSV3CommunityMember? {
+        members[id]
+    }
+
+    func refresh(session: NSV3Session?, displayName: String, initial: Bool = false) async {
+        guard let session else {
+            if !isConnected {
+                connectionError = NSV3CommunityText.s(
+                    "Inicia sesión con tu licencia NS V3 para conectar Comunidad.",
+                    "Sign in with your NS V3 license to connect Community."
+                )
+            }
+            return
+        }
+        guard !isRefreshing, !isSending else { return }
+        isRefreshing = true
+        if initial || !isConnected {
+            isConnecting = true
+        }
+        defer {
+            isRefreshing = false
+            isConnecting = false
+        }
+        do {
+            let response = try await NSV3CommunityAPI.bootstrap(session: session, displayName: displayName)
+            apply(response)
+            isConnected = true
+            connectionError = nil
+        } catch {
+            connectionError = friendlyMessage(error)
+        }
+    }
+
+    func sendMessage(session: NSV3Session?) async {
         let text = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !chatChannel.isReadOnly else { return }
-        messages.append(
-            NSV3CommunityMessage(
-                channel: chatChannel,
-                memberID: memberID,
-                time: NSV3CommunityText.s("Ahora", "Now"),
-                text: text
+        guard !text.isEmpty, !chatChannel.isReadOnly, !isSending else { return }
+        guard let session else {
+            sendError = NSV3CommunityText.s(
+                "Inicia sesión con tu licencia NS V3 para enviar mensajes.",
+                "Sign in with your NS V3 license to send messages."
             )
+            return
+        }
+        let channel = chatChannel
+        isSending = true
+        sendError = nil
+        defer { isSending = false }
+        do {
+            let response = try await NSV3CommunityAPI.sendMessage(
+                session: session,
+                channelID: channel.rawValue,
+                message: text,
+                clientNonce: UUID().uuidString.lowercased()
+            )
+            let mapped = mapMessage(response.message)
+            if !messages.contains(where: { $0.id == mapped.id }) {
+                messages.append(mapped)
+            }
+            if chatChannel == channel, chatDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text {
+                chatDraft = ""
+            }
+            isConnected = true
+            connectionError = nil
+        } catch {
+            sendError = friendlyMessage(error)
+        }
+    }
+
+    func setTutorial(_ id: String, completed: Bool, session: NSV3Session?) async {
+        guard let session else {
+            progressError = NSV3CommunityText.s(
+                "Inicia sesión con tu licencia NS V3 para guardar el progreso.",
+                "Sign in with your NS V3 license to save progress."
+            )
+            return
+        }
+        guard !updatingTutorialIDs.contains(id) else { return }
+        var updating = updatingTutorialIDs
+        updating.insert(id)
+        updatingTutorialIDs = updating
+        progressError = nil
+        defer {
+            var remaining = updatingTutorialIDs
+            remaining.remove(id)
+            updatingTutorialIDs = remaining
+        }
+        do {
+            let response = try await NSV3CommunityAPI.completeTutorial(
+                session: session,
+                tutorialID: id,
+                completed: completed
+            )
+            completedGuides = Set(response.progress.map { $0.tutorialId })
+            ownProfile = response.profile
+            let key = response.profile.id == ownProfileID ? "me" : response.profile.id
+            members[key] = makeMember(response.profile, key: key)
+            isConnected = true
+            connectionError = nil
+        } catch {
+            progressError = friendlyMessage(error)
+        }
+    }
+
+    private func apply(_ response: NSV3CommunityBootstrapResponse) {
+        ownProfileID = response.profile.id
+        ownProfile = response.profile
+        var mappedMembers: [String: NSV3CommunityMember] = [:]
+        for remote in response.profiles {
+            let key = remote.id == response.profile.id ? "me" : remote.id
+            mappedMembers[key] = makeMember(remote, key: key)
+        }
+        mappedMembers["me"] = makeMember(response.profile, key: "me")
+        members = mappedMembers
+        messages = response.messages.map { mapMessage($0) }
+        completedGuides = Set(response.progress.map { $0.tutorialId })
+    }
+
+    private func mapMessage(_ remote: NSV3CommunityRemoteMessage) -> NSV3CommunityMessage {
+        let memberID: String
+        if let authorID = remote.authorId {
+            memberID = authorID == ownProfileID ? "me" : authorID
+        } else {
+            memberID = "system"
+        }
+        return NSV3CommunityMessage(
+            id: UUID(uuidString: remote.id) ?? UUID(),
+            channel: NSV3CommunityChannel(rawValue: remote.channelId) ?? .general,
+            memberID: memberID,
+            time: timeLabel(remote.createdAt),
+            text: remote.body,
+            fallbackName: remote.authorName
         )
-        chatDraft = ""
+    }
+
+    private func makeMember(_ remote: NSV3CommunityRemoteProfile, key: String) -> NSV3CommunityMember {
+        let defaultBio = NSV3CommunityText.s(
+            "Miembro de la comunidad NS V3.",
+            "NS V3 community member."
+        )
+        return NSV3CommunityMember(
+            id: key,
+            name: remote.displayName,
+            role: roleLabel(remote.role),
+            bio: remote.bio.isEmpty ? defaultBio : remote.bio,
+            tint: tintFor(remote.id),
+            messages: remote.messagesCount,
+            guides: remote.guidesCount,
+            achievements: 0,
+            joined: joinedLabel(remote.createdAt)
+        )
+    }
+
+    private func roleLabel(_ role: String) -> String {
+        switch role {
+        case "founder": return NSV3CommunityText.s("Creador", "Founder")
+        case "moderator": return NSV3CommunityText.s("Moderador", "Moderator")
+        default: return NSV3CommunityText.s("Miembro", "Member")
+        }
+    }
+
+    private func tintFor(_ id: String) -> Color {
+        let palette: [Color] = [
+            Color(red: 0.66, green: 0.49, blue: 1.0),
+            Color(red: 0.30, green: 0.67, blue: 0.98),
+            Color(red: 0.97, green: 0.48, blue: 0.78),
+            Color(red: 1.00, green: 0.64, blue: 0.35),
+            NSV3Theme.activeGreen,
+            Color(red: 0.25, green: 0.78, blue: 0.92)
+        ]
+        var hash: UInt64 = 1469598103934665603
+        for byte in id.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return palette[Int(hash % UInt64(palette.count))]
+    }
+
+    private func parseRemoteDate(_ value: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: value)
+    }
+
+    private func timeLabel(_ value: String) -> String {
+        guard let date = parseRemoteDate(value) else { return "" }
+        let calendar = Calendar.current
+        let formatter = DateFormatter()
+        formatter.locale = .current
+        if calendar.isDateInToday(date) {
+            formatter.dateFormat = "HH:mm"
+        } else if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            formatter.dateFormat = "dd MMM HH:mm"
+        } else {
+            formatter.dateFormat = "dd MMM yy HH:mm"
+        }
+        return formatter.string(from: date)
+    }
+
+    private func joinedLabel(_ value: String) -> String {
+        guard let date = parseRemoteDate(value) else {
+            return NSV3CommunityText.s("Miembro de NS V3", "NS V3 member")
+        }
+        let formatter = DateFormatter()
+        formatter.locale = .current
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return NSV3CommunityText.s("Miembro desde ", "Member since ") + formatter.string(from: date)
+    }
+
+    private func friendlyMessage(_ error: Error) -> String {
+        if let apiError = error as? NSV3CommunityAPIError {
+            return apiError.message
+        }
+        return NSV3CommunityText.s(
+            "No se pudo conectar con Comunidad. Inténtalo de nuevo.",
+            "Could not connect to Community. Please try again."
+        )
     }
 }
 
@@ -796,9 +1026,9 @@ enum NSV3CommunityDemo {
         ),
         NSV3CommunityFeatured(
             id: "featured-chat",
-            badge: NSV3CommunityText.s("VISTA PREVIA", "PREVIEW"),
-            title: NSV3CommunityText.s("La comunidad está tomando forma", "The community is taking shape"),
-            desc: NSV3CommunityText.s("Entra a #general y prueba el chat de texto de la comunidad.", "Open #general and try the community text chat."),
+            badge: NSV3CommunityText.s("EN VIVO", "LIVE"),
+            title: NSV3CommunityText.s("La comunidad está conversando", "The community is talking"),
+            desc: NSV3CommunityText.s("Entra a #general y conversa con los miembros de NS V3.", "Open #general and talk with NS V3 members."),
             cta: NSV3CommunityText.s("Entrar al chat", "Open chat"),
             icon: "bubble.left.and.bubble.right.fill",
             colors: [Color(red: 0.43, green: 0.29, blue: 1.0), Color(red: 0.77, green: 0.30, blue: 1.0), Color(red: 1.0, green: 0.37, blue: 0.62)],
@@ -863,22 +1093,23 @@ struct NSV3CommunityBadge: View {
 struct NSV3CommunityAvatar: View {
     let memberID: String
     let size: CGFloat
+    var member: NSV3CommunityMember? = nil
 
     var body: some View {
         if memberID == "me" {
             NSV3ProfileAvatar(size: size)
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8))
-        } else if let member = NSV3CommunityDemo.member(memberID) {
+        } else if let resolved = member ?? NSV3CommunityDemo.member(memberID) {
             ZStack {
                 Circle()
                     .fill(
                         LinearGradient(
-                            colors: [member.tint.opacity(0.95), member.tint.opacity(0.50)],
+                            colors: [resolved.tint.opacity(0.95), resolved.tint.opacity(0.50)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
-                Text(member.initials)
+                Text(resolved.initials)
                     .font(.system(size: max(9, size * 0.34), weight: .bold))
                     .foregroundStyle(.white)
             }
@@ -973,10 +1204,17 @@ struct NSV3CommunityPageHeader: View {
 // MARK: - Community root
 struct NSV3CommunityView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var auth: NSV3AuthSession
+    @AppStorage("nsv3.profileName") private var profileName = ""
     let accent: Color
     @Binding var section: NSV3CommunitySection
     @StateObject private var model = NSV3CommunityModel()
     @State private var showMenu = false
+
+    private var communityDisplayName: String {
+        let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String((value.isEmpty ? "YourName" : value).prefix(40))
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -992,6 +1230,17 @@ struct NSV3CommunityView: View {
                 withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                     showMenu = false
                 }
+            }
+        }
+        .task(id: auth.session?.token) {
+            guard let session = auth.session else { return }
+            let displayName = communityDisplayName
+            await model.refresh(session: session, displayName: displayName, initial: true)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard !Task.isCancelled else { return }
+                if model.isSending || model.isConnecting { continue }
+                await model.refresh(session: auth.session, displayName: communityDisplayName)
             }
         }
         .sheet(item: $model.selectedGuide) { guide in
@@ -1017,7 +1266,10 @@ struct NSV3CommunityView: View {
             NSV3CommunityToolHost(tool: tool)
         }
         .sheet(item: $model.profile) { request in
-            NSV3CommunityProfileSheet(memberID: request.id)
+            NSV3CommunityProfileSheet(
+                memberID: request.id,
+                remoteMember: model.member(request.id)
+            )
         }
     }
 
@@ -1180,10 +1432,12 @@ struct NSV3CommunitySummaryView: View {
                     icon: "bubble.left.and.bubble.right.fill",
                     title: "#general",
                     subtitle: NSV3CommunityText.s(
-                        "Vista previa local. Entra y prueba el chat de texto.",
-                        "Local preview. Open it and try the text chat."
+                        "Canales públicos de texto conectados a Supabase.",
+                        "Public text channels connected to Supabase."
                     ),
-                    trailing: NSV3CommunityText.s("Vista previa", "Preview"),
+                    trailing: model.isConnected
+                        ? NSV3CommunityText.s("En vivo", "Live")
+                        : NSV3CommunityText.s("Sin conexión", "Offline"),
                     tint: Color(red: 0.40, green: 0.78, blue: 1.0)
                 ) {
                     onSelectSection(.chat)
@@ -1385,10 +1639,38 @@ struct NSV3CommunitySummaryView: View {
 // MARK: - Chat
 struct NSV3CommunityChatView: View {
     @EnvironmentObject private var auth: NSV3AuthSession
+    @AppStorage("nsv3.profileName") private var profileName = ""
     @ObservedObject var model: NSV3CommunityModel
     let accent: Color
     let onOpenMenu: () -> Void
     let onOpenProfile: (String) -> Void
+
+    private var communityDisplayName: String {
+        let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String((value.isEmpty ? "YourName" : value).prefix(40))
+    }
+
+    private var connectionStatusText: String {
+        if model.isConnecting {
+            return NSV3CommunityText.s("Conectando con Comunidad…", "Connecting to Community…")
+        }
+        if model.isConnected {
+            return NSV3CommunityText.s(
+                "Conectado · los mensajes se guardan en Supabase.",
+                "Connected · messages are stored in Supabase."
+            )
+        }
+        return NSV3CommunityText.s(
+            "Sin conexión · esperando reconexión.",
+            "Offline · waiting to reconnect."
+        )
+    }
+
+    private var canSend: Bool {
+        !model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !model.isSending
+            && !model.chatChannel.isReadOnly
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -1402,9 +1684,21 @@ struct NSV3CommunityChatView: View {
                 onOpenProfile: { onOpenProfile("me") }
             )
             verificationCard
+            if let connectionError = model.connectionError {
+                connectionBanner(connectionError)
+            }
             channelPicker
             messagesArea
             composer
+            if let sendError = model.sendError {
+                Text(sendError)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(NSV3Theme.alertRed)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier("nsv3.community.chat.error")
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
@@ -1436,6 +1730,49 @@ struct NSV3CommunityChatView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .nsv3Glass(radius: 22)
+    }
+
+    private func connectionBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(NSV3Theme.alertRed)
+                .padding(.top, 1)
+            Text(message)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.74))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button {
+                Task {
+                    await model.refresh(
+                        session: auth.session,
+                        displayName: communityDisplayName,
+                        initial: !model.isConnected
+                    )
+                }
+            } label: {
+                Text(NSV3CommunityText.s("Reintentar", "Retry"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.white.opacity(0.10)))
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(model.isConnecting)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(NSV3Theme.alertRed.opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(NSV3Theme.alertRed.opacity(0.26), lineWidth: 0.8)
+        )
+        .accessibilityIdentifier("nsv3.community.chat.connectionError")
     }
 
     private var channelPicker: some View {
@@ -1513,14 +1850,16 @@ struct NSV3CommunityChatView: View {
                 }
 
                 HStack(spacing: 6) {
-                    Image(systemName: "info.circle.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text(NSV3CommunityText.s(
-                        "Vista previa local. La sincronización con Supabase se activa en la próxima fase.",
-                        "Local preview. Supabase synchronization arrives in the next phase."
-                    ))
-                    .font(.system(size: 9.5))
-                    .fixedSize(horizontal: false, vertical: true)
+                    if model.isConnecting {
+                        NSV3GlassSpinner(size: 11, lineWidth: 1.5, tint: .white.opacity(0.70))
+                    } else {
+                        Circle()
+                            .fill(model.isConnected ? NSV3Theme.activeGreen : Color.white.opacity(0.32))
+                            .frame(width: 5, height: 5)
+                    }
+                    Text(connectionStatusText)
+                        .font(.system(size: 9.5))
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 2)
                 }
                 .foregroundStyle(.white.opacity(0.38))
@@ -1535,11 +1874,16 @@ struct NSV3CommunityChatView: View {
 
     private func messageRow(_ message: NSV3CommunityMessage) -> some View {
         let mine = message.memberID == "me"
-        let member = NSV3CommunityDemo.member(message.memberID)
+        let isSystem = message.memberID == "system"
+        let member = model.member(message.memberID)
         let name = mine
             ? NSV3CommunityText.s("Tú", "You")
-            : (member?.name ?? "NS V3")
-        let role = member?.role ?? NSV3CommunityText.s("Miembro", "Member")
+            : (isSystem
+               ? (message.fallbackName ?? "NS V3")
+               : (member?.name ?? message.fallbackName ?? "NS V3"))
+        let role = isSystem
+            ? NSV3CommunityText.s("Sistema", "System")
+            : (member?.role ?? NSV3CommunityText.s("Miembro", "Member"))
 
         return HStack(alignment: .top, spacing: 8) {
             if mine {
@@ -1551,15 +1895,22 @@ struct NSV3CommunityChatView: View {
                 Button {
                     onOpenProfile("me")
                 } label: {
-                    NSV3CommunityAvatar(memberID: "me", size: 30)
+                    NSV3CommunityAvatar(memberID: "me", size: 30, member: member)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(NSV3CommunityText.s("Abrir mi perfil", "Open my profile"))
+            } else if isSystem {
+                NSV3CommunityAvatar(memberID: "system", size: 30, member: nil)
+                VStack(alignment: .leading, spacing: 4) {
+                    messageHeader(name: name, role: role, time: message.time)
+                    messageBubble(message, mine: false)
+                }
+                Spacer(minLength: 34)
             } else {
                 Button {
                     onOpenProfile(message.memberID)
                 } label: {
-                    NSV3CommunityAvatar(memberID: message.memberID, size: 30)
+                    NSV3CommunityAvatar(memberID: message.memberID, size: 30, member: member)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(NSV3CommunityText.s("Abrir perfil de \(name)", "Open \(name)'s profile"))
@@ -1643,7 +1994,7 @@ struct NSV3CommunityChatView: View {
                 .textInputAutocapitalization(.sentences)
                 .submitLabel(.send)
                 .onSubmit {
-                    model.sendMessage()
+                    Task { await model.sendMessage(session: auth.session) }
                 }
                 .padding(.horizontal, 13)
                 .padding(.vertical, 11)
@@ -1652,11 +2003,21 @@ struct NSV3CommunityChatView: View {
 
                 Button {
                     NSV3Haptics.light()
-                    model.sendMessage()
+                    Task { await model.sendMessage(session: auth.session) }
                 } label: {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.07))
+                    ZStack {
+                        if model.isSending {
+                            NSV3GlassSpinner(
+                                size: 15,
+                                lineWidth: 1.8,
+                                tint: Color(red: 0.03, green: 0.09, blue: 0.07)
+                            )
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.07))
+                        }
+                    }
                         .frame(width: 38, height: 38)
                         .background(
                             Circle().fill(
@@ -1670,8 +2031,8 @@ struct NSV3CommunityChatView: View {
                         .overlay(Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 0.8))
                 }
                 .buttonStyle(NSV3PressStyle())
-                .disabled(model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .opacity(model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.55 : 1)
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.55)
                 .accessibilityLabel(NSV3CommunityText.s("Enviar mensaje", "Send message"))
             }
         }
@@ -2047,6 +2408,7 @@ struct NSV3CommunityGuideSheet: View {
     @ObservedObject var model: NSV3CommunityModel
     let onOpenTool: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var auth: NSV3AuthSession
 
     var body: some View {
         ScrollView {
@@ -2108,6 +2470,14 @@ struct NSV3CommunityGuideSheet: View {
                     }
                 }
                 completionButton
+                if let progressError = model.progressError {
+                    Text(progressError)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(NSV3Theme.alertRed)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("nsv3.community.guide.error")
+                }
                 if let tool {
                     toolCard(tool)
                 }
@@ -2181,19 +2551,20 @@ struct NSV3CommunityGuideSheet: View {
 
     private var completionButton: some View {
         let completed = model.completedGuides.contains(guide.id)
+        let updating = model.updatingTutorialIDs.contains(guide.id)
         return Button {
             NSV3Haptics.light()
-            var updated = model.completedGuides
-            if completed {
-                updated.remove(guide.id)
-            } else {
-                updated.insert(guide.id)
+            Task {
+                await model.setTutorial(guide.id, completed: !completed, session: auth.session)
             }
-            model.completedGuides = updated
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: completed ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15, weight: .semibold))
+                if updating {
+                    NSV3GlassSpinner(size: 14, lineWidth: 1.8, tint: .white)
+                } else {
+                    Image(systemName: completed ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15, weight: .semibold))
+                }
                 Text(completed
                      ? NSV3CommunityText.s("Guía completada", "Guide completed")
                      : NSV3CommunityText.s("Marcar como completada", "Mark as completed"))
@@ -2206,6 +2577,8 @@ struct NSV3CommunityGuideSheet: View {
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
         }
         .buttonStyle(NSV3PressStyle())
+        .disabled(updating)
+        .opacity(updating ? 0.65 : 1)
     }
 
     private func toolCard(_ tool: NSV3KitTool) -> some View {
@@ -2638,6 +3011,7 @@ struct NSV3LockScreenTextView: View {
 // MARK: - Public profile
 struct NSV3CommunityProfileSheet: View {
     let memberID: String
+    let remoteMember: NSV3CommunityMember?
     @Environment(\.dismiss) private var dismiss
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.verified") private var discordVerified = false
@@ -2645,7 +3019,7 @@ struct NSV3CommunityProfileSheet: View {
     private var isMe: Bool { memberID == "me" }
 
     private var member: NSV3CommunityMember {
-        NSV3CommunityDemo.member(memberID) ?? NSV3CommunityDemo.members[0]
+        remoteMember ?? NSV3CommunityDemo.member(memberID) ?? NSV3CommunityDemo.members[0]
     }
 
     private var displayName: String {
@@ -2718,7 +3092,7 @@ struct NSV3CommunityProfileSheet: View {
                                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                                     .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
                             )
-                        NSV3CommunityAvatar(memberID: memberID, size: 76)
+                        NSV3CommunityAvatar(memberID: memberID, size: 76, member: member)
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.72), lineWidth: 1.5))
                             .shadow(color: .black.opacity(0.30), radius: 13, x: 0, y: 7)
                             .padding(.leading, 16)

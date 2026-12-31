@@ -12,6 +12,7 @@
 		3106N002 /* NSV3Auth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106N001; };
 		3106N004 /* NSV3RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106N003; };
 		3106N006 /* NSV3Community.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106N005; };
+		3106N008 /* NSV3CommunityAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106N007; };
 		3106Z002 /* ZyronConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106Z001; };
 		3106Z004 /* ZyronAuthIOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106Z003; };
 		3105A203 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105A023; };
@@ -194,6 +195,7 @@
 		3106N001 /* NSV3Auth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NSV3Auth.swift; sourceTree = "<group>"; };
 		3106N003 /* NSV3RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NSV3RootView.swift; sourceTree = "<group>"; };
 		3106N005 /* NSV3Community.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NSV3Community.swift; sourceTree = "<group>"; };
+		3106N007 /* NSV3CommunityAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NSV3CommunityAPI.swift; sourceTree = "<group>"; };
 		3106Z001 /* ZyronConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZyronConfig.swift; sourceTree = "<group>"; };
 		3106Z003 /* ZyronAuthIOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZyronAuthIOS.swift; sourceTree = "<group>"; };
 		3105A023 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -421,6 +423,7 @@
 				3106N001 /* NSV3Auth.swift */,
 				3106N003 /* NSV3RootView.swift */,
 				3106N005 /* NSV3Community.swift */,
+				3106N007 /* NSV3CommunityAPI.swift */,
 				3106Z001 /* ZyronConfig.swift */,
 				3106Z003 /* ZyronAuthIOS.swift */,
 				3105A403 /* exploit */,
@@ -728,6 +731,7 @@
 				3106N002,
 				3106N004,
 				3106N006,
+				3106N008,
 				3106Z002,
 				3106Z004,
 				3105A205, 3105A206, 3105A207, 3105A209,
