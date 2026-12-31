@@ -128,43 +128,69 @@ enum ContainerStore {
         // on iOS 27.0 the bulk store can lose the pairing while the proxy
         // still knows the data container URL.
         if let info = appInfoForBundleID(bundleID) as? [String: Any],
-           let candidate = info["container"] as? String,
-           isApplicationContainerPath(candidate) {
-            log("patch: targeted LaunchServices resolved \(bundleID)")
-            return ContainerDiscoveryMerger.canonicalPath(candidate)
+           let candidate = info["container"] as? String {
+            let canonical = ContainerDiscoveryMerger.canonicalPath(candidate)
+            if isLiveApplicationContainerPath(canonical) {
+                log("patch: targeted LaunchServices resolved \(bundleID)")
+                return canonical
+            }
+            if isApplicationContainerPath(canonical) {
+                log("patch: targeted LaunchServices mapping is stale \(bundleID) -> \(canonical)")
+            }
         }
         // The LaunchServices store pairs a bundle id with its data container
         // even when MCM activation and the metadata plist are unavailable.
-        if let mapped = launchServicesSnapshot()?.containerPath(forBundleID: bundleID),
-           isApplicationContainerPath(mapped) {
-            log("patch: LaunchServices store resolved \(bundleID)")
-            return mapped
+        if let snapshot = launchServicesSnapshot() {
+            if let mapped = liveLaunchServicesContainerPath(for: bundleID, snapshot: snapshot) {
+                log("patch: LaunchServices store resolved \(bundleID)")
+                return mapped
+            }
+            let stale = snapshot.containerPaths.filter {
+                snapshot.bundleID(forContainerPath: $0) == bundleID
+            }
+            if !stale.isEmpty {
+                let sample = stale.prefix(4).joined(separator: ", ")
+                log("patch: LaunchServices stale mappings for \(bundleID) (\(stale.count)): \(sample)")
+            }
         }
         var lookupError: NSString?
-        if let path = MCMActivateContainerPath(2, bundleID, false, &lookupError),
-           isApplicationContainerPath(path) {
-            log("patch: MHA-C2 resolved \(bundleID)")
-            return path
+        if let path = MCMActivateContainerPath(2, bundleID, false, &lookupError) {
+            let canonical = ContainerDiscoveryMerger.canonicalPath(path)
+            if isLiveApplicationContainerPath(canonical) {
+                log("patch: MHA-C2 resolved \(bundleID)")
+                return canonical
+            }
+            log("patch: MHA-C2 mapping is stale \(bundleID) -> \(canonical)")
         }
         let detail = lookupError.map(String.init) ?? "unavailable"
         log("patch: MHA-C2 could not resolve \(bundleID), detail=\(detail)")
 
         if let installed = installedAppInfo() as? [String: [String: Any]],
-           let candidate = installed[bundleID]?["container"] as? String,
-           isApplicationContainerPath(candidate) {
-            log("patch: installed-app API resolved \(bundleID)")
-            return ContainerDiscoveryMerger.canonicalPath(candidate)
+           let candidate = installed[bundleID]?["container"] as? String {
+            let canonical = ContainerDiscoveryMerger.canonicalPath(candidate)
+            if isLiveApplicationContainerPath(canonical) {
+                log("patch: installed-app API resolved \(bundleID)")
+                return canonical
+            }
+            log("patch: installed-app API mapping is stale \(bundleID) -> \(canonical)")
         }
 
         // iOS 27.2: the container identifier xattr and the root-owned metadata
         // plist are no longer readable. Ask containermanager for the map first.
-        if let mapped = worse_query_identifier_paths()[bundleID],
-           isApplicationContainerPath(mapped) {
-            log("patch: container index resolved \(bundleID)")
-            return mapped
+        if let mapped = worse_query_identifier_paths()[bundleID] {
+            let canonical = ContainerDiscoveryMerger.canonicalPath(mapped)
+            if isLiveApplicationContainerPath(canonical) {
+                log("patch: container index resolved \(bundleID)")
+                return canonical
+            }
+            log("patch: container index mapping is stale \(bundleID) -> \(canonical)")
         }
-        if let reverse = worse_query_path_identifiers().first(where: { $0.value == bundleID })?.key,
-           isApplicationContainerPath(reverse) {
+        let reverseCandidates = worse_query_path_identifiers().compactMap { entry -> String? in
+            guard entry.value == bundleID else { return nil }
+            let canonical = ContainerDiscoveryMerger.canonicalPath(entry.key)
+            return isLiveApplicationContainerPath(canonical) ? canonical : nil
+        }
+        if let reverse = newestApplicationContainerPath(reverseCandidates) {
             log("patch: reverse container index resolved \(bundleID)")
             return reverse
         }
@@ -978,6 +1004,55 @@ enum ContainerStore {
         let canonicalPath = ContainerDiscoveryMerger.canonicalPath(path)
         guard canonicalPath.hasPrefix(canonicalRoot + "/") else { return false }
         return UUID(uuidString: (canonicalPath as NSString).lastPathComponent) != nil
+    }
+
+    /// LaunchServices can keep an old bundle/container pairing after an app is
+    /// deleted and downloaded again. An installed app's old directory is then
+    /// gone (lstat/ENOENT), but the pairing can still be the first match in
+    /// the store. Treat such a path as stale instead of returning it and later
+    /// failing with "Documents doesn't exist" / grant -6.
+    static func isLiveApplicationContainerPath(_ path: String) -> Bool {
+        guard isApplicationContainerPath(path) else { return false }
+        let canonical = ContainerDiscoveryMerger.canonicalPath(path)
+        var info = stat()
+        if lstat(canonical, &info) == 0 {
+            return (info.st_mode & S_IFMT) == S_IFDIR
+        }
+        // Permission denied means the entry exists but is not inspectable yet;
+        // only ENOENT/ENOTDIR prove that the container path no longer exists.
+        return errno != ENOENT && errno != ENOTDIR
+    }
+
+    private static func containerModificationDate(_ path: String) -> Date {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        return (attributes?[.modificationDate] as? Date) ?? .distantPast
+    }
+
+    private static func newestApplicationContainerPath(_ paths: [String]) -> String? {
+        let unique = Array(Set(paths))
+        guard !unique.isEmpty else { return nil }
+        if unique.count > 1 {
+            log("patch: varios contenedores vivos para el mismo bundle: \(unique.joined(separator: ", "))")
+        }
+        return unique.max {
+            containerModificationDate($0) < containerModificationDate($1)
+        }
+    }
+
+    private static func liveLaunchServicesContainerPath(
+        for bundleID: String,
+        snapshot: LaunchServicesSnapshot
+    ) -> String? {
+        var live: [String] = []
+        var seen = Set<String>()
+        for candidate in snapshot.containerPaths {
+            guard snapshot.bundleID(forContainerPath: candidate) == bundleID else { continue }
+            let canonical = ContainerDiscoveryMerger.canonicalPath(candidate)
+            guard isLiveApplicationContainerPath(canonical),
+                  seen.insert(canonical).inserted else { continue }
+            live.append(canonical)
+        }
+        return newestApplicationContainerPath(live)
     }
 
     // MARK: Filesystem discovery

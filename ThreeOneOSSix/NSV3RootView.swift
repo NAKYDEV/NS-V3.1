@@ -5114,10 +5114,11 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.50"
-    static let build = 50
+    static let version = "3.51"
+    static let build = 51
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
+        "Corrige los parches después de borrar y reinstalar Free Fire: NS V3 ya no reutiliza el contenedor antiguo que LaunchServices conserva. Comprueba que la carpeta del juego siga existiendo, descarta rutas fantasma y busca el contenedor actual antes de aplicar. Evita el error «File Documents doesn't exist» y el grant -6.",
         "Diagnóstico universal: en Ajustes, Compatibilidad y al fallar un parche se puede ver y copiar un informe con versión de iOS, dispositivo, backend, App Group, firma, últimos accesos y el motivo real del fallo. Funciona en todos los iOS, no solo en hotd0g.",
         "Comunidad abre directamente en Resumen, rediseñado con vidrio líquido y accesos rápidos en mosaico. El menú lateral, los perfiles y las hojas usan cristal más transparente, bordes finos y esquinas amplias.",
         "Chat: las burbujas cortas se ajustan al texto. El perfil del menú abre Apariencia de burbujas para elegir color, intensidad del vidrio y brillo exterior; se guarda en el iPhone.",

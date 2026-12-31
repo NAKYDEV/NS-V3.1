@@ -164,12 +164,12 @@ enum DevicePatchService {
             // cached path only after re-acquiring it, otherwise every apply
             // after the first looks like an uninstalled app.
             _ = SandboxAccess.grantCached(path: cached)
-            if FileManager.default.fileExists(atPath: cached) {
+            if ContainerStore.isLiveApplicationContainerPath(cached) {
                 return cached
             }
         }
         guard let path = ContainerStore.resolveAppContainerPath(bundleID: bundleID),
-              ContainerStore.isApplicationContainerPath(path) else { return nil }
+              ContainerStore.isLiveApplicationContainerPath(path) else { return nil }
         containerPathLock.lock()
         containerPaths[bundleID] = path
         containerPathLock.unlock()
