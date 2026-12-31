@@ -81,6 +81,17 @@ grep -q 'timeoutIntervalForResource = 30' "$SRC/ZyronAuthIOS.swift" \
   || fail "Zyron login timeout is no longer 30 seconds"
 grep -q 'timeoutIntervalForResource = 300' "$SRC/ZyronAuthIOS.swift" \
   || fail "Cloud Loader download timeout was shortened together with login"
+grep -q 'HOLO ARMAS · BAJO REVISIÓN' "$SRC/NSV3RootView.swift" \
+  || fail "Holo armas review warning missing"
+grep -q 'NSV3HoloPreviewSheet' "$SRC/NSV3RootView.swift" \
+  || fail "Holo preview sheet missing"
+grep -q 'previewAction: { setHoloPreview(!showHoloPreview) }' "$SRC/NSV3RootView.swift" \
+  || fail "Holo card center no longer toggles the preview independently"
+if grep -q 'private func holoPreviewBar' "$SRC/NSV3RootView.swift"; then
+  fail "the old top Holo preview bar returned"
+fi
+grep -q 'Para ver la vista previa de una tarjeta Holo' "$SRC/NSV3RootView.swift" \
+  || fail "Nuevas funciones no longer explains how to open the Holo preview"
 
 # T-007: retry wired into all three write services (FileReplace/MobileGestalt
 # go through withGrant; FileManagerService uses the GrantRetry classification

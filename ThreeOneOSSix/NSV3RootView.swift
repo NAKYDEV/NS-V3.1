@@ -7,7 +7,7 @@ import PhotosUI
 enum NSV3Tab: Int, CaseIterable, Identifiable {
     case home
     case functions
-    case music
+    case community
     case compatibility
     case settings
 
@@ -17,7 +17,7 @@ enum NSV3Tab: Int, CaseIterable, Identifiable {
         switch self {
         case .home: return "Inicio"
         case .functions: return "Funciones"
-        case .music: return "Música"
+        case .community: return NSV3CommunityText.s("Comunidad", "Community")
         case .compatibility: return "Compatibilidad"
         case .settings: return "Ajustes"
         }
@@ -27,10 +27,623 @@ enum NSV3Tab: Int, CaseIterable, Identifiable {
         switch self {
         case .home: return "house.fill"
         case .functions: return "sparkles"
-        case .music: return "music.note"
+        case .community: return "person.2.fill"
         case .compatibility: return "checkmark.shield"
         case .settings: return "gearshape"
         }
+    }
+}
+
+enum NSV3HoloPreviewKind: String, Equatable {
+    case armas
+    case personaje
+
+    var title: String {
+        switch self {
+        case .armas: return "Holo armas"
+        case .personaje: return "Holo personaje"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .armas:
+            return "Arma con animación de colores generada"
+        case .personaje:
+            return "Personaje completo apuntando · acabado verde"
+        }
+    }
+
+    var warning: String? {
+        switch self {
+        case .armas:
+            return "BAJO REVISIÓN · USAR BAJO TU PROPIO RIESGO"
+        case .personaje:
+            return nil
+        }
+    }
+
+    var accent: Color {
+        switch self {
+        case .armas:
+            return Color(red: 0.48, green: 0.82, blue: 1.0)
+        case .personaje:
+            return NSV3Theme.activeGreen
+        }
+    }
+}
+
+enum NSV3HoloPalette {
+    static let armas: [Color] = [
+        Color(red: 0.25, green: 0.95, blue: 1.0),
+        Color(red: 0.58, green: 0.45, blue: 1.0),
+        Color(red: 1.0, green: 0.35, blue: 0.78),
+        Color(red: 1.0, green: 0.80, blue: 0.28),
+        Color(red: 0.32, green: 1.0, blue: 0.62),
+        Color(red: 0.25, green: 0.95, blue: 1.0)
+    ]
+
+    static let personaje: [Color] = [
+        Color(red: 0.25, green: 1.0, blue: 0.55),
+        Color(red: 0.64, green: 1.0, blue: 0.82),
+        Color(red: 0.10, green: 0.72, blue: 0.42),
+        Color(red: 0.72, green: 1.0, blue: 0.82)
+    ]
+}
+
+struct NSV3HoloSheetContext: Identifiable {
+    let id = UUID()
+    let kind: NSV3HoloPreviewKind
+    let patch: NSV3PatchInfo?
+    let isActive: Bool
+}
+
+struct NSV3HoloInlinePreview: View {
+    let kind: NSV3HoloPreviewKind
+    let onOpen: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kind.title.uppercased())
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(1.4)
+                        .foregroundStyle(kind.accent)
+                    Text(kind.subtitle)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Button(action: onOpen) {
+                    Label("Vista previa", systemImage: "eye")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(kind.accent.opacity(0.22)))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(kind.accent.opacity(0.45), lineWidth: 0.7)
+                        )
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            NSV3HoloArtwork(kind: kind)
+                .frame(maxWidth: .infinity)
+                .frame(height: kind == .armas ? 96 : 156)
+            if kind == .armas {
+                HStack(spacing: 5) {
+                    ForEach(0..<NSV3HoloPalette.armas.count, id: \.self) { index in
+                        Circle()
+                            .fill(NSV3HoloPalette.armas[index])
+                            .frame(width: 5, height: 5)
+                    }
+                    Text("Animación de colores generada")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            } else {
+                Text("Vista previa ilustrativa: silueta completa con brazo apuntando.")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+        }
+        .padding(12)
+        .nsv3Glass(radius: 22)
+    }
+}
+
+struct NSV3HoloPreviewPanel: View {
+    let kind: NSV3HoloPreviewKind
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(kind.title.uppercased())
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(1.4)
+                    .foregroundStyle(kind.accent)
+                Spacer(minLength: 4)
+                Text("VISTA PREVIA ILUSTRATIVA")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.42))
+            }
+            NSV3HoloArtwork(kind: kind)
+                .frame(maxWidth: .infinity)
+                .frame(height: kind == .armas ? 150 : 260)
+            if kind == .armas {
+                HStack(spacing: 5) {
+                    ForEach(0..<NSV3HoloPalette.armas.count, id: \.self) { index in
+                        Circle()
+                            .fill(NSV3HoloPalette.armas[index])
+                            .frame(width: 5, height: 5)
+                    }
+                    Text("Animación de colores aplicada sobre el arma")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            } else {
+                Text("Personaje completo apuntando · acabado verde")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            Text("Vista previa ilustrativa; el resultado final dentro de Free Fire puede variar.")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.white.opacity(0.45))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .nsv3Glass(radius: 22)
+    }
+}
+
+struct NSV3HoloPreviewSheet: View {
+    let context: NSV3HoloSheetContext
+    var onApply: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @State private var submitted = false
+
+    private var canApply: Bool {
+        context.patch != nil && onApply != nil
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("VISTA PREVIA · HOLO")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(1.5)
+                        .foregroundStyle(context.kind.accent)
+                    Text(context.kind.title)
+                        .font(.system(size: 27, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text(context.kind.subtitle)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+                NSV3HoloArtwork(kind: context.kind)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: context.kind == .armas ? 210 : 300)
+                if let warning = context.kind.warning {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        Text(warning)
+                            .font(.system(size: 11, weight: .heavy))
+                            .tracking(0.4)
+                    }
+                    .foregroundStyle(NSV3Theme.warm)
+                    .padding(11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(NSV3Theme.warm.opacity(0.12))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(NSV3Theme.warm.opacity(0.38), lineWidth: 1)
+                            )
+                    )
+                }
+                Text("Vista previa ilustrativa: es un ejemplo de cómo se vería el efecto antes de aplicarlo. El resultado final dentro de Free Fire puede variar.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let patch = context.patch {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("PARCHE")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .tracking(1.2)
+                            .foregroundStyle(.white.opacity(0.45))
+                        Text(patch.displayTitle)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text(context.isActive
+                             ? "Actualmente activo. Al desactivarlo se restauran los archivos originales."
+                             : "Se aplicará a Free Fire Normal.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.58))
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .nsv3Glass(radius: 18)
+                }
+                if canApply {
+                    Button {
+                        guard !submitted else { return }
+                        submitted = true
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        onApply?()
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: context.isActive ? "arrow.uturn.backward.circle.fill" : "bolt.fill")
+                            Text(context.isActive ? "Desactivar parche" : "Aplicar parche")
+                        }
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color.black.opacity(0.84))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(context.kind.accent)
+                        )
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                }
+                Button(context.patch == nil ? "Cerrar" : "Cancelar") {
+                    dismiss()
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+            }
+            .padding(20)
+        }
+        .background(Color(red: 0.035, green: 0.04, blue: 0.085).ignoresSafeArea())
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .preferredColorScheme(.dark)
+    }
+}
+
+struct NSV3HoloArtwork: View {
+    let kind: NSV3HoloPreviewKind
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
+            let seconds = context.date.timeIntervalSinceReferenceDate
+            let phase = seconds.truncatingRemainder(dividingBy: 6) / 6
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.02, green: 0.04, blue: 0.10),
+                                kind == .armas
+                                    ? Color(red: 0.06, green: 0.11, blue: 0.22)
+                                    : Color(red: 0.02, green: 0.12, blue: 0.08)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                NSV3HoloGridBackground(accent: kind.accent)
+                if kind == .armas {
+                    NSV3HoloRifleArtwork(phase: phase)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                } else {
+                    NSV3HoloCharacterArtwork(phase: phase)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
+                NSV3HoloScanlinesOverlay()
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .strokeBorder(kind.accent.opacity(0.35), lineWidth: 1)
+            )
+        }
+    }
+}
+
+struct NSV3HoloGridBackground: View {
+    let accent: Color
+
+    var body: some View {
+        Canvas { context, size in
+            var path = Path()
+            var x: CGFloat = 0
+            while x <= size.width {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
+                x += 24
+            }
+            var y: CGFloat = 0
+            while y <= size.height {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+                y += 24
+            }
+            context.stroke(path, with: .color(accent.opacity(0.09)), lineWidth: 0.5)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+struct NSV3HoloScanlinesOverlay: View {
+    var body: some View {
+        Canvas { context, size in
+            var path = Path()
+            var y: CGFloat = 0
+            while y <= size.height {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
+                y += 4
+            }
+            context.stroke(path, with: .color(Color.white.opacity(0.035)), lineWidth: 0.6)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+struct NSV3HoloRifleArtwork: View {
+    let phase: Double
+
+    var body: some View {
+        let colors = NSV3HoloPalette.armas
+        ZStack {
+            Ellipse()
+                .fill(colors[1].opacity(0.22))
+                .blur(radius: 24)
+                .padding(.horizontal, 26)
+                .padding(.vertical, 18)
+            Rectangle()
+                .fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                .hueRotation(.degrees(phase * 360))
+                .mask { NSV3HoloRifleMask() }
+                .blur(radius: 11)
+                .opacity(0.65)
+            Rectangle()
+                .fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+                .hueRotation(.degrees(phase * 360))
+                .mask { NSV3HoloRifleMask() }
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.80),
+                            Color.white.opacity(0.0),
+                            Color.white.opacity(0.35)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .mask { NSV3HoloRifleMask() }
+                .opacity(0.55)
+            ZStack {
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.0),
+                                Color.white.opacity(0.72),
+                                Color.white.opacity(0.0)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: 70)
+                    .offset(x: (phase - 0.5) * 300)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mask { NSV3HoloRifleMask() }
+        }
+    }
+}
+
+struct NSV3HoloCharacterArtwork: View {
+    let phase: Double
+
+    var body: some View {
+        let colors = NSV3HoloPalette.personaje
+        let pulse = 0.84 + 0.16 * sin(phase * 2 * Double.pi)
+        ZStack {
+            Ellipse()
+                .fill(colors[0].opacity(0.22))
+                .blur(radius: 26)
+                .padding(.horizontal, 34)
+                .padding(.vertical, 28)
+            Rectangle()
+                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .hueRotation(.degrees(sin(phase * 2 * Double.pi) * 16))
+                .mask { NSV3HoloPointingCharacterMask() }
+                .blur(radius: 12)
+                .opacity(0.55 * pulse)
+            Rectangle()
+                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .hueRotation(.degrees(sin(phase * 2 * Double.pi) * 16))
+                .mask { NSV3HoloPointingCharacterMask() }
+                .opacity(pulse)
+        }
+    }
+}
+
+struct NSV3HoloRifleMask: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let s = min(proxy.size.width / 320, proxy.size.height / 140)
+            let ox = (proxy.size.width - 320 * s) / 2
+            let oy = (proxy.size.height - 140 * s) / 2
+            ZStack(alignment: .topLeading) {
+                NSV3HoloStockShape()
+                    .fill(Color.white)
+                    .frame(width: 58 * s, height: 52 * s)
+                    .offset(x: ox + 6 * s, y: oy + 36 * s)
+                RoundedRectangle(cornerRadius: 4 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 104 * s, height: 40 * s)
+                    .offset(x: ox + 52 * s, y: oy + 46 * s)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: 140 * s, height: 10 * s)
+                    .offset(x: ox + 150 * s, y: oy + 53 * s)
+                RoundedRectangle(cornerRadius: 3 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 24 * s, height: 24 * s)
+                    .offset(x: ox + 284 * s, y: oy + 46 * s)
+                RoundedRectangle(cornerRadius: 4 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 86 * s, height: 20 * s)
+                    .offset(x: ox + 150 * s, y: oy + 44 * s)
+                RoundedRectangle(cornerRadius: 3 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 52 * s, height: 14 * s)
+                    .offset(x: ox + 100 * s, y: oy + 30 * s)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: 30 * s, height: 8 * s)
+                    .offset(x: ox + 109 * s, y: oy + 23 * s)
+                RoundedRectangle(cornerRadius: 5 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 28 * s, height: 46 * s)
+                    .rotationEffect(.degrees(-14))
+                    .offset(x: ox + 145 * s, y: oy + 82 * s)
+                RoundedRectangle(cornerRadius: 5 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 22 * s, height: 42 * s)
+                    .rotationEffect(.degrees(16))
+                    .offset(x: ox + 82 * s, y: oy + 82 * s)
+                Capsule()
+                    .stroke(Color.white, lineWidth: max(1.5 * s, 0.7))
+                    .frame(width: 28 * s, height: 19 * s)
+                    .offset(x: ox + 108 * s, y: oy + 84 * s)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+    }
+}
+
+struct NSV3HoloPointingCharacterMask: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let s = min(proxy.size.width / 250, proxy.size.height / 340)
+            let ox = (proxy.size.width - 250 * s) / 2
+            let oy = (proxy.size.height - 340 * s) / 2
+            ZStack(alignment: .topLeading) {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 48 * s, height: 48 * s)
+                    .offset(x: ox + 86 * s, y: oy + 12 * s)
+                RoundedRectangle(cornerRadius: 7 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 22 * s, height: 20 * s)
+                    .offset(x: ox + 99 * s, y: oy + 56 * s)
+                NSV3HoloTorsoShape()
+                    .fill(Color.white)
+                    .frame(width: 84 * s, height: 104 * s)
+                    .offset(x: ox + 68 * s, y: oy + 68 * s)
+                NSV3HoloPointingArmShape()
+                    .fill(Color.white)
+                    .frame(width: 88 * s, height: 30 * s)
+                    .offset(x: ox + 126 * s, y: oy + 64 * s)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 18 * s, height: 18 * s)
+                    .offset(x: ox + 200 * s, y: oy + 56 * s)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: 32 * s, height: 6 * s)
+                    .offset(x: ox + 210 * s, y: oy + 55 * s)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: 17 * s, height: 80 * s)
+                    .rotationEffect(.degrees(18))
+                    .offset(x: ox + 35 * s, y: oy + 78 * s)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: 24 * s, height: 152 * s)
+                    .rotationEffect(.degrees(7))
+                    .offset(x: ox + 70 * s, y: oy + 160 * s)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: 24 * s, height: 152 * s)
+                    .rotationEffect(.degrees(-7))
+                    .offset(x: ox + 123 * s, y: oy + 160 * s)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+    }
+}
+
+struct NSV3HoloStockShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(
+                x: rect.minX + x * rect.width,
+                y: rect.minY + y * rect.height
+            )
+        }
+        path.move(to: point(0.06, 0.24))
+        path.addLine(to: point(0.44, 0.05))
+        path.addLine(to: point(0.62, 0.10))
+        path.addLine(to: point(0.60, 0.72))
+        path.addLine(to: point(0.47, 0.95))
+        path.addLine(to: point(0.27, 0.80))
+        path.addLine(to: point(0.06, 0.70))
+        path.closeSubpath()
+        return path
+    }
+}
+
+struct NSV3HoloTorsoShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(
+                x: rect.minX + x * rect.width,
+                y: rect.minY + y * rect.height
+            )
+        }
+        path.move(to: point(0.20, 0.03))
+        path.addLine(to: point(0.80, 0.03))
+        path.addLine(to: point(0.94, 0.55))
+        path.addLine(to: point(0.76, 0.75))
+        path.addLine(to: point(0.63, 0.95))
+        path.addLine(to: point(0.37, 0.95))
+        path.addLine(to: point(0.24, 0.75))
+        path.addLine(to: point(0.06, 0.55))
+        path.closeSubpath()
+        return path
+    }
+}
+
+struct NSV3HoloPointingArmShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(
+                x: rect.minX + x * rect.width,
+                y: rect.minY + y * rect.height
+            )
+        }
+        path.move(to: point(0.00, 0.30))
+        path.addLine(to: point(0.68, 0.04))
+        path.addLine(to: point(0.92, 0.30))
+        path.addLine(to: point(0.88, 0.52))
+        path.addLine(to: point(0.60, 0.72))
+        path.addLine(to: point(0.00, 0.96))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -1012,6 +1625,7 @@ struct NSV3RootView: View {
     @StateObject private var updateCenter = NSV3UpdateCenter()
     @StateObject private var notifications = NSV3NotificationPresenter()
     @State private var selectedTab: NSV3Tab = .home
+    @State private var communitySection: NSV3CommunitySection = .chat
     @State private var selectedGame: Int?
     @State private var showGamePicker = false
     @State private var showUnlock = false
@@ -1044,7 +1658,8 @@ struct NSV3RootView: View {
                         NSV3HomeView(
                             accent: accent,
                             selectedGame: selectedGame,
-                            onOpenGamePicker: { showGamePicker = true }
+                            onOpenGamePicker: { showGamePicker = true },
+                            showsMiniPlayer: selectedTab == .home && musicPlayer.currentTrack != nil
                         )
                     case .functions:
                         if let game = selectedGame {
@@ -1052,8 +1667,8 @@ struct NSV3RootView: View {
                         } else {
                             NSV3GameRequiredView(accent: accent) { showGamePicker = true }
                         }
-                    case .music:
-                        NSV3MusicView(accent: accent)
+                    case .community:
+                        NSV3CommunityView(section: $communitySection, accent: accent)
                     case .compatibility:
                         NSV3CompatibilityView(accent: accent)
                     case .settings:
@@ -1062,20 +1677,35 @@ struct NSV3RootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            NSV3TabBar(
-                selection: $selectedTab,
-                accent: accent,
-                canSelect: { $0 != .functions || selectedGame != nil },
-                onDenied: { _ in
-                    notifications.show(
-                        title: "Elige tu juego",
-                        message: "Ve a Inicio y selecciona FF Normal o FF MAX para desbloquear Funciones.",
-                        style: .info
-                    )
+            VStack(spacing: 8) {
+                if selectedTab == .home, musicPlayer.currentTrack != nil {
+                    NSV3HomeMiniPlayer(accent: accent) {
+                        communitySection = .music
+                        selectedTab = .community
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-            )
-                .padding(.horizontal, 22)
-                .padding(.bottom, 4)
+                NSV3TabBar(
+                    selection: $selectedTab,
+                    accent: accent,
+                    canSelect: { $0 != .functions || selectedGame != nil },
+                    onDenied: { _ in
+                        notifications.show(
+                            title: "Elige tu juego",
+                            message: "Ve a Inicio y selecciona FF Normal o FF MAX para desbloquear Funciones.",
+                            style: .info
+                        )
+                    },
+                    onSelect: { tab in
+                        if tab == .community {
+                            communitySection = .chat
+                        }
+                    }
+                )
+            }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 4)
+            .animation(.easeInOut(duration: 0.20), value: musicPlayer.currentTrack?.id)
             if let notification = notifications.current {
                 NSV3NotificationBanner(item: notification, accent: accent)
                     .frame(maxWidth: 520)
@@ -1200,6 +1830,7 @@ struct NSV3TabBar: View {
     let accent: Color
     var canSelect: (NSV3Tab) -> Bool = { _ in true }
     var onDenied: (NSV3Tab) -> Void = { _ in }
+    var onSelect: (NSV3Tab) -> Void = { _ in }
     @Namespace private var bubbleNamespace
     @State private var bubbleSelection: NSV3Tab = .home
 
@@ -1216,6 +1847,7 @@ struct NSV3TabBar: View {
                     // immediately instead of re-animating the whole app.
                     bubbleSelection = tab
                     selection = tab
+                    onSelect(tab)
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: tab.systemImage)
@@ -1414,37 +2046,96 @@ struct NSV3PatchCard: View {
     let isBusy: Bool
     let isDisabled: Bool
     let accent: Color
+    let previewAction: (() -> Void)?
     let action: () -> Void
 
+    init(
+        title: String,
+        isOn: Bool,
+        isBusy: Bool,
+        isDisabled: Bool,
+        accent: Color,
+        previewAction: (() -> Void)? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.isOn = isOn
+        self.isBusy = isBusy
+        self.isDisabled = isDisabled
+        self.accent = accent
+        self.previewAction = previewAction
+        self.action = action
+    }
+
+    private var titleText: some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.94))
+            .multilineTextAlignment(.leading)
+            .lineLimit(2)
+            .minimumScaleFactor(0.78)
+    }
+
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.78)
-                Spacer(minLength: 2)
-                if isBusy {
-                    NSV3GlassSpinner(size: 18, lineWidth: 2.0)
-                } else {
-                    NSV3Switch(isOn: isOn, tint: accent)
+        Group {
+            if let previewAction {
+                HStack(spacing: 6) {
+                    Button(action: previewAction) {
+                        titleText
+                            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDisabled)
+                    .accessibilityLabel("Mostrar u ocultar vista previa de \(title)")
+                    .accessibilityHint("Púlsala de nuevo para ocultarla. Para activar o desactivar el parche usa el interruptor.")
+                    if isBusy {
+                        NSV3GlassSpinner(size: 18, lineWidth: 2.0)
+                    } else {
+                        Button(action: action) {
+                            NSV3Switch(isOn: isOn, tint: accent)
+                                .frame(width: 44, height: 58)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isDisabled)
+                        .accessibilityLabel(isOn ? "Desactivar \(title)" : "Activar \(title)")
+                    }
                 }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                .nsv3Glass(radius: 20)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(isOn ? NSV3Theme.activeGreen.opacity(0.82) : Color.clear, lineWidth: 1.2)
+                )
+                .shadow(color: isOn ? NSV3Theme.activeGreen.opacity(0.30) : .clear, radius: 12, x: 0, y: 0)
+            } else {
+                Button(action: action) {
+                    HStack(spacing: 6) {
+                        titleText
+                        Spacer(minLength: 2)
+                        if isBusy {
+                            NSV3GlassSpinner(size: 18, lineWidth: 2.0)
+                        } else {
+                            NSV3Switch(isOn: isOn, tint: accent)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .nsv3Glass(radius: 20)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(isOn ? NSV3Theme.activeGreen.opacity(0.82) : Color.clear, lineWidth: 1.2)
+                    )
+                    .shadow(color: isOn ? NSV3Theme.activeGreen.opacity(0.30) : .clear, radius: 12, x: 0, y: 0)
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(isDisabled)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-            .contentShape(Rectangle())
-            .nsv3Glass(radius: 20)
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(isOn ? NSV3Theme.activeGreen.opacity(0.82) : Color.clear, lineWidth: 1.2)
-            )
-            .shadow(color: isOn ? NSV3Theme.activeGreen.opacity(0.30) : .clear, radius: 12, x: 0, y: 0)
         }
-        .buttonStyle(NSV3PressStyle())
-        .disabled(isDisabled)
         .opacity(isDisabled && !isBusy ? 0.55 : 1)
     }
 }
@@ -1466,6 +2157,7 @@ struct NSV3FunctionsView: View {
     @State private var failedRestorePatch: NSV3PatchInfo?
     @State private var failedRestoreDetail = ""
     @State private var showRestoreFailure = false
+    @State private var showHoloPreview = false
 
     private let columns = [
         GridItem(.flexible(), spacing: 8),
@@ -1486,6 +2178,18 @@ struct NSV3FunctionsView: View {
                         badgeAction: onOpenGamePicker
                     )
                     categoryPicker
+                    if category == .holoArm {
+                        holoReviewBanner
+                    }
+                    if let kind = holoPreviewKind, showHoloPreview {
+                        NSV3HoloPreviewPanel(kind: kind)
+                            .transition(
+                                .asymmetric(
+                                    insertion: .move(edge: .top).combined(with: .opacity),
+                                    removal: .move(edge: .top).combined(with: .opacity)
+                                )
+                            )
+                    }
                     patchGroup(title: category.title.uppercased(), patches: patches(in: category))
                     statusArea
                 }
@@ -1512,6 +2216,7 @@ struct NSV3FunctionsView: View {
             ensureAvailableCategory()
         }
         .onChange(of: game) { _ in
+            showHoloPreview = false
             ensureAvailableCategory()
         }
         .onChange(of: syncCenter.installed) { _ in
@@ -1538,6 +2243,57 @@ struct NSV3FunctionsView: View {
                 + "No apliques otro parche a ese juego hasta reinstalarlo o actualizarlo."
             )
         }
+    }
+
+    private var holoPreviewKind: NSV3HoloPreviewKind? {
+        switch category {
+        case .holoArm: return .armas
+        case .holoPJ: return .personaje
+        default: return nil
+        }
+    }
+
+    private func patchHoloPreviewKind(_ patch: NSV3PatchInfo) -> NSV3HoloPreviewKind? {
+        if patch.isHoloArmas { return .armas }
+        if patch.isHoloPersonaje { return .personaje }
+        return nil
+    }
+
+    private func setHoloPreview(_ visible: Bool) {
+        guard showHoloPreview != visible else { return }
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            showHoloPreview = visible
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    private var holoReviewBanner: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(NSV3Theme.warm)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("HOLO ARMAS · BAJO REVISIÓN")
+                    .font(.system(size: 11, weight: .heavy))
+                    .tracking(0.6)
+                    .foregroundStyle(.white)
+                Text("Usar bajo tu propio riesgo.")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(NSV3Theme.warm.opacity(0.12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(NSV3Theme.warm.opacity(0.38), lineWidth: 1)
+                )
+        )
     }
 
     private var statusArea: some View {
@@ -1597,6 +2353,7 @@ struct NSV3FunctionsView: View {
                 ForEach(availableCategories) { item in
                     Button {
                         withAnimation(.easeInOut(duration: 0.22)) { category = item }
+                        showHoloPreview = false
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         UserDefaults.standard.set(item.rawValue, forKey: "nsv3.functions.category")
                     } label: {
@@ -1652,16 +2409,35 @@ struct NSV3FunctionsView: View {
             .padding(.horizontal, 3)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(patches, id: \.uuid) { patch in
-                    NSV3PatchCard(
-                        title: patch.displayTitle,
-                        isOn: patchID(patch).map { activeIDs.contains($0) } ?? false,
-                        isBusy: workingID == patch.uuid,
-                        isDisabled: workingID != nil,
-                        accent: accent
-                    ) {
-                        Task { await toggle(patch) }
-                    }
+                    let isOn = patchID(patch).map { activeIDs.contains($0) } ?? false
+                    patchCard(patch, isOn: isOn)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func patchCard(_ patch: NSV3PatchInfo, isOn: Bool) -> some View {
+        if patchHoloPreviewKind(patch) != nil {
+            NSV3PatchCard(
+                title: patch.displayTitle,
+                isOn: isOn,
+                isBusy: workingID == patch.uuid,
+                isDisabled: workingID != nil,
+                accent: accent,
+                previewAction: { setHoloPreview(!showHoloPreview) }
+            ) {
+                Task { await toggle(patch) }
+            }
+        } else {
+            NSV3PatchCard(
+                title: patch.displayTitle,
+                isOn: isOn,
+                isBusy: workingID == patch.uuid,
+                isDisabled: workingID != nil,
+                accent: accent
+            ) {
+                Task { await toggle(patch) }
             }
         }
     }
@@ -3621,10 +4397,14 @@ struct NSV3MusicView: View {
     @State private var coverPhotoItem: PhotosPickerItem?
     @State private var showTrackList = false
     let accent: Color
+    var onOpenMenu: (() -> Void)? = nil
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if let onOpenMenu {
+                    NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
+                }
                 NSV3Header(
                     eyebrow: "NS SOFTWARE",
                     title: "Música",
@@ -4023,10 +4803,12 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.43"
-    static let build = 43
+    static let version = "3.47"
+    static let build = 47
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
+        "Comunidad llega a NS V3: sustituye a Música en la barra inferior, abre en Chat y usa el menú de la esquina para entrar en Resumen, Chat, Kit, Guías, Música y tu perfil. Inicio muestra un mini reproductor para pausar la música al instante. En esta primera entrega el chat es una vista previa local; Supabase ya está creado y se conectará en la siguiente fase.",
+        "Para ver la vista previa de Holo, pulsa el centro de la tarjeta (la zona del nombre); púlsala de nuevo para ocultarla y no hace falta activar el parche. El interruptor derecho es el único que activa o desactiva. Holo armas sigue bajo revisión y conserva el aviso y la animación sobre el arma; Holo personaje muestra la silueta verde completa apuntando.",
         "Reduce el tiempo de espera del login y la activación de Zyron: 10 s por petición y 30 s total (antes 20 s y 120 s). Las descargas de parches mantienen un timeout largo.",
         "hotd0g: el reintento de carrier baja de 60 a 30 segundos para recuperar el acceso antes.",
         "hotd0g: añade carrier local automático en Documentos, selector de carpeta en «En mi iPhone» y diagnóstico real dentro de la app.",
@@ -4272,6 +5054,7 @@ struct NSV3HomeView: View {
     let accent: Color
     let selectedGame: Int?
     let onOpenGamePicker: () -> Void
+    let showsMiniPlayer: Bool
     @State private var selectedStory: NSV3HomeStory?
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.id") private var discordID = ""
@@ -4348,7 +5131,11 @@ struct NSV3HomeView: View {
             title: "Nuevas funciones",
             subtitle: "Lo último añadido a NS V3",
             detailTitle: "Nuevas funciones · v\(NSV3Release.version)",
-            paragraphs: ["Estos son los cambios incluidos en esta actualización."],
+            paragraphs: [
+                "Estos son los cambios incluidos en esta actualización.",
+                "Comunidad reemplaza a Música en la barra inferior: abre en Chat, muestra un menú en la esquina con Resumen, Chat, Kit, Guías y Música, y reúne el perfil público. En Inicio tienes un mini reproductor para pausar la música al instante. El chat de esta primera entrega es una vista previa local.",
+                "Para ver la vista previa de una tarjeta Holo, pulsa su centro (la zona del nombre); púlsala de nuevo para ocultarla. El interruptor de la derecha es el único que activa o desactiva el parche."
+            ],
             bullets: NSV3Release.highlights,
             actionTitle: nil,
             actionURL: nil,
@@ -4380,7 +5167,7 @@ struct NSV3HomeView: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
-            .padding(.bottom, 120)
+            .padding(.bottom, showsMiniPlayer ? 186 : 120)
         }
         .scrollIndicators(.hidden)
         .sheet(item: $selectedStory) { story in

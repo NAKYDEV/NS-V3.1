@@ -1,0 +1,2919 @@
+import SwiftUI
+import UIKit
+
+// MARK: - Kit / Comunidad language
+//
+// These two areas follow the iPhone language, limited to Spanish and English
+// for this phase. The rest of NS V3 keeps its existing UI untouched.
+enum NSV3CommunityText {
+    static var isSpanish: Bool {
+        let preferred = Locale.preferredLanguages.first ?? "es"
+        return preferred.lowercased().hasPrefix("es")
+    }
+
+    static func s(_ spanish: String, _ english: String) -> String {
+        isSpanish ? spanish : english
+    }
+}
+
+// MARK: - Sections and their full-screen ambience
+struct NSV3CommunityPalette {
+    let top: Color
+    let middle: Color
+    let bottom: Color
+    let orbA: Color
+    let orbB: Color
+    let orbC: Color
+}
+
+enum NSV3CommunitySection: String, CaseIterable, Identifiable, Hashable {
+    case summary
+    case chat
+    case kit
+    case guides
+    case music
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .summary: return NSV3CommunityText.s("Resumen", "Overview")
+        case .chat: return "Chat"
+        case .kit: return "Kit"
+        case .guides: return NSV3CommunityText.s("Guías", "Guides")
+        case .music: return NSV3CommunityText.s("Música", "Music")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .summary: return NSV3CommunityText.s("Destacados elegidos por NS V3", "Featured picks by NS V3")
+        case .chat: return NSV3CommunityText.s("Canales públicos de texto", "Public text channels")
+        case .kit: return NSV3CommunityText.s("Herramientas para tu iPhone", "Tools for your iPhone")
+        case .guides: return NSV3CommunityText.s("Aprende paso a paso", "Learn step by step")
+        case .music: return NSV3CommunityText.s("Sigue escuchando", "Keep listening")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .summary: return "sparkles"
+        case .chat: return "bubble.left.and.bubble.right.fill"
+        case .kit: return "wrench.and.screwdriver.fill"
+        case .guides: return "book.fill"
+        case .music: return "music.note"
+        }
+    }
+
+    var palette: NSV3CommunityPalette {
+        switch self {
+        case .summary:
+            return NSV3CommunityPalette(
+                top: Color(red: 0.043, green: 0.071, blue: 0.149),
+                middle: Color(red: 0.090, green: 0.047, blue: 0.157),
+                bottom: Color(red: 0.024, green: 0.075, blue: 0.094),
+                orbA: Color(red: 0.24, green: 0.95, blue: 0.56).opacity(0.68),
+                orbB: Color(red: 0.51, green: 0.35, blue: 1.0).opacity(0.72),
+                orbC: Color(red: 0.21, green: 0.59, blue: 1.0).opacity(0.54)
+            )
+        case .chat:
+            return NSV3CommunityPalette(
+                top: Color(red: 0.027, green: 0.082, blue: 0.165),
+                middle: Color(red: 0.102, green: 0.067, blue: 0.251),
+                bottom: Color(red: 0.027, green: 0.063, blue: 0.106),
+                orbA: Color(red: 0.227, green: 0.667, blue: 1.0).opacity(0.60),
+                orbB: Color(red: 0.51, green: 0.314, blue: 1.0).opacity(0.74),
+                orbC: Color(red: 1.0, green: 0.322, blue: 0.706).opacity(0.48)
+            )
+        case .kit:
+            return NSV3CommunityPalette(
+                top: Color(red: 0.024, green: 0.106, blue: 0.094),
+                middle: Color(red: 0.031, green: 0.102, blue: 0.141),
+                bottom: Color(red: 0.024, green: 0.082, blue: 0.075),
+                orbA: Color(red: 0.153, green: 0.922, blue: 0.596).opacity(0.70),
+                orbB: Color(red: 0.176, green: 0.706, blue: 1.0).opacity(0.46),
+                orbC: Color(red: 0.51, green: 0.35, blue: 1.0).opacity(0.40)
+            )
+        case .guides:
+            return NSV3CommunityPalette(
+                top: Color(red: 0.133, green: 0.090, blue: 0.016),
+                middle: Color(red: 0.102, green: 0.071, blue: 0.188),
+                bottom: Color(red: 0.039, green: 0.063, blue: 0.125),
+                orbA: Color(red: 1.0, green: 0.769, blue: 0.353).opacity(0.56),
+                orbB: Color(red: 0.518, green: 0.337, blue: 1.0).opacity(0.62),
+                orbC: Color(red: 1.0, green: 0.431, blue: 0.471).opacity(0.32)
+            )
+        case .music:
+            return NSV3CommunityPalette(
+                top: Color(red: 0.141, green: 0.043, blue: 0.141),
+                middle: Color(red: 0.086, green: 0.063, blue: 0.204),
+                bottom: Color(red: 0.039, green: 0.051, blue: 0.125),
+                orbA: Color(red: 1.0, green: 0.353, blue: 0.745).opacity(0.50),
+                orbB: Color(red: 0.412, green: 0.333, blue: 1.0).opacity(0.72),
+                orbC: Color(red: 0.275, green: 0.784, blue: 1.0).opacity(0.42)
+            )
+        }
+    }
+}
+
+struct NSV3CommunityAmbientBackground: View {
+    let palette: NSV3CommunityPalette
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(
+                    colors: [palette.top, palette.middle, palette.bottom],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Circle()
+                    .fill(palette.orbA)
+                    .frame(width: proxy.size.width * 1.05, height: proxy.size.width * 1.05)
+                    .blur(radius: 76)
+                    .offset(x: -proxy.size.width * 0.34, y: -proxy.size.height * 0.32)
+                Circle()
+                    .fill(palette.orbB)
+                    .frame(width: proxy.size.width * 0.92, height: proxy.size.width * 0.92)
+                    .blur(radius: 80)
+                    .offset(x: proxy.size.width * 0.34, y: proxy.size.height * 0.05)
+                Circle()
+                    .fill(palette.orbC)
+                    .frame(width: proxy.size.width * 0.86, height: proxy.size.width * 0.86)
+                    .blur(radius: 82)
+                    .offset(x: -proxy.size.width * 0.20, y: proxy.size.height * 0.42)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Corner menu
+struct NSV3CommunityMenuRow: View {
+    let onOpenMenu: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onOpenMenu) {
+                HStack(spacing: 7) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 13, weight: .bold))
+                    Text(NSV3CommunityText.s("Menú", "Menu"))
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.07))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+                )
+            }
+            .buttonStyle(NSV3PressStyle())
+            .accessibilityLabel(NSV3CommunityText.s("Abrir menú", "Open menu"))
+
+            Spacer(minLength: 4)
+
+            Text(NSV3CommunityText.s("COMUNIDAD", "COMMUNITY"))
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(1.25)
+                .foregroundStyle(.white.opacity(0.38))
+        }
+    }
+}
+
+struct NSV3CommunityMenuDrawer: View {
+    let selected: NSV3CommunitySection
+    let accent: Color
+    let onSelect: (NSV3CommunitySection) -> Void
+    let onClose: () -> Void
+    let onProfile: () -> Void
+
+    @AppStorage("nsv3.profileName") private var profileName = ""
+
+    private var displayName: String {
+        let value = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? "YourName" : value
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.41, green: 1.0, blue: 0.82),
+                                    Color(red: 0.55, green: 0.49, blue: 1.0),
+                                    Color(red: 0.24, green: 0.95, blue: 0.56)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(red: 0.04, green: 0.06, blue: 0.12))
+                        .padding(6)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.8)
+                                .padding(6)
+                        )
+                }
+                .frame(width: 32, height: 32)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("NS V3")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(NSV3CommunityText.s("Comunidad", "Community"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+
+                Spacer(minLength: 4)
+
+                Button(action: onClose) {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .frame(width: 29, height: 29)
+                        .background(Circle().fill(Color.white.opacity(0.07)))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.7))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .accessibilityLabel(NSV3CommunityText.s("Cerrar menú", "Close menu"))
+            }
+            .padding(.bottom, 9)
+
+            VStack(spacing: 4) {
+                ForEach(NSV3CommunitySection.allCases) { item in
+                    drawerItem(item)
+                }
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 0.8)
+                .padding(.top, 9)
+
+            HStack(spacing: 9) {
+                Button(action: onProfile) {
+                    NSV3ProfileAvatar(size: 34)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 0.9))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .accessibilityLabel(NSV3CommunityText.s("Abrir mi perfil", "Open my profile"))
+
+                Button(action: onProfile) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(displayName)
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(NSV3CommunityText.s("Miembro verificado", "Verified member"))
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 4)
+
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.white.opacity(0.06)))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .accessibilityLabel(NSV3CommunityText.s("Cerrar menú", "Close menu"))
+            }
+            .padding(.top, 9)
+        }
+        .padding(13)
+        .frame(width: 286)
+        .background(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.075, green: 0.098, blue: 0.157).opacity(0.985),
+                            Color(red: 0.035, green: 0.047, blue: 0.086).opacity(0.99)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9)
+                )
+                .shadow(color: .black.opacity(0.55), radius: 28, x: 0, y: 14)
+        )
+    }
+
+    private func drawerItem(_ item: NSV3CommunitySection) -> some View {
+        let isActive = item == selected
+        return Button {
+            NSV3Haptics.light()
+            onSelect(item)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.64))
+                    .frame(width: 25)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.72))
+                    Text(item.subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(isActive ? Color.white.opacity(0.70) : Color.white.opacity(0.42))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white.opacity(0.24))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(
+                        isActive
+                        ? AnyShapeStyle(
+                            LinearGradient(
+                                colors: [accent.opacity(0.70), accent.opacity(0.24)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        : AnyShapeStyle(Color.clear)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(isActive ? 0.26 : 0), lineWidth: 0.8)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+    }
+}
+
+// MARK: - Models
+struct NSV3CommunityMember: Identifiable {
+    let id: String
+    let name: String
+    let role: String
+    let bio: String
+    let tint: Color
+    let messages: Int
+    let guides: Int
+    let achievements: Int
+    let joined: String
+
+    var initials: String {
+        let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
+        return letters.isEmpty ? "NS" : String(letters).uppercased()
+    }
+}
+
+enum NSV3CommunityChannel: String, CaseIterable, Identifiable, Hashable {
+    case announcements
+    case general
+    case help
+    case ideas
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .announcements: return NSV3CommunityText.s("anuncios", "announcements")
+        case .general: return "general"
+        case .help: return NSV3CommunityText.s("ayuda", "help")
+        case .ideas: return "ideas"
+        }
+    }
+
+    var isReadOnly: Bool { self == .announcements }
+}
+
+struct NSV3CommunityMessage: Identifiable, Equatable {
+    let id: UUID
+    let channel: NSV3CommunityChannel
+    let memberID: String
+    let time: String
+    let text: String
+
+    init(id: UUID = UUID(), channel: NSV3CommunityChannel, memberID: String, time: String, text: String) {
+        self.id = id
+        self.channel = channel
+        self.memberID = memberID
+        self.time = time
+        self.text = text
+    }
+}
+
+enum NSV3KitCategory: String, CaseIterable, Identifiable, Hashable {
+    case all
+    case system
+    case sound
+    case keypad
+    case wallpapers
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return NSV3CommunityText.s("Todos", "All")
+        case .system: return NSV3CommunityText.s("Sistema", "System")
+        case .sound: return NSV3CommunityText.s("Sonido", "Sound")
+        case .keypad: return NSV3CommunityText.s("Teclado", "Keypad")
+        case .wallpapers: return NSV3CommunityText.s("Fondos", "Wallpapers")
+        }
+    }
+}
+
+struct NSV3KitTool: Identifiable {
+    let id: String
+    let name: String
+    let icon: String
+    let category: NSV3KitCategory
+    let summary: String
+    let requirement: String
+    let requiresSystemGroup: Bool
+}
+
+struct NSV3KitAvailability {
+    let isAvailable: Bool
+    let reason: String?
+
+    var label: String {
+        isAvailable
+            ? NSV3CommunityText.s("Compatible", "Compatible")
+            : NSV3CommunityText.s("No compatible", "Not compatible")
+    }
+}
+
+extension NSV3KitTool {
+    func availability(in appState: AppState) -> NSV3KitAvailability {
+        let backend = SandboxAccess.backend
+        let containerReady: Bool
+        switch backend {
+        case .kernel:
+            containerReady = appState.exploitStatus.isSuccess
+        case .badQuery, .worseQuery, .hotd0g:
+            containerReady = true
+        case .unsupported:
+            containerReady = false
+        default:
+            containerReady = false
+        }
+
+        guard containerReady else {
+            let reason = NSV3CommunityText.s(
+                "Tu iPhone no tiene el acceso de NS V3 activo. Completa el desbloqueo y vuelve a intentarlo.",
+                "NS V3 access is not active on your iPhone. Complete the unlock and try again."
+            )
+            return NSV3KitAvailability(isAvailable: false, reason: reason)
+        }
+
+        if requiresSystemGroup, !SandboxAccess.systemGroupWritable {
+            let reason = NSV3CommunityText.s(
+                "\(backend.displayName) no alcanza el SystemGroup en este iOS. Esta herramienta necesita kernel o worse_query.",
+                "\(backend.displayName) cannot reach the SystemGroup on this iOS. This tool needs kernel or worse_query."
+            )
+            return NSV3KitAvailability(isAvailable: false, reason: reason)
+        }
+
+        return NSV3KitAvailability(isAvailable: true, reason: nil)
+    }
+}
+
+struct NSV3CommunityGuideStep: Identifiable {
+    let id: UUID
+    let title: String
+    let body: String
+
+    init(id: UUID = UUID(), title: String, body: String) {
+        self.id = id
+        self.title = title
+        self.body = body
+    }
+}
+
+struct NSV3CommunityGuide: Identifiable {
+    let id: String
+    let toolID: String
+    let icon: String
+    let colors: [Color]
+    let category: String
+    let minutes: Int
+    let title: String
+    let subtitle: String
+    let steps: [NSV3CommunityGuideStep]
+}
+
+struct NSV3CommunityFeatured: Identifiable {
+    let id: String
+    let badge: String
+    let title: String
+    let desc: String
+    let cta: String
+    let icon: String
+    let colors: [Color]
+    let guideID: String?
+    let targetSection: NSV3CommunitySection?
+}
+
+struct NSV3CommunityProfileRequest: Identifiable, Equatable {
+    let id: String
+}
+
+final class NSV3CommunityModel: ObservableObject {
+    @Published var messages: [NSV3CommunityMessage] = NSV3CommunityDemo.initialMessages
+    @Published var chatChannel: NSV3CommunityChannel = .general
+    @Published var chatDraft = ""
+    @Published var featuredIndex = 0
+    @Published var kitCategory: NSV3KitCategory = .all
+    @Published var kitSearch = ""
+    @Published var completedGuides: Set<String> = []
+    @Published var selectedGuide: NSV3CommunityGuide?
+    @Published var activeTool: NSV3KitTool?
+    @Published var blockedTool: NSV3KitTool?
+    @Published var profile: NSV3CommunityProfileRequest?
+
+    func messages(for channel: NSV3CommunityChannel) -> [NSV3CommunityMessage] {
+        messages.filter { $0.channel == channel }
+    }
+
+    func sendMessage(memberID: String = "me") {
+        let text = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !chatChannel.isReadOnly else { return }
+        messages.append(
+            NSV3CommunityMessage(
+                channel: chatChannel,
+                memberID: memberID,
+                time: NSV3CommunityText.s("Ahora", "Now"),
+                text: text
+            )
+        )
+        chatDraft = ""
+    }
+}
+
+// MARK: - Preview data
+enum NSV3CommunityDemo {
+    static let members: [NSV3CommunityMember] = [
+        NSV3CommunityMember(
+            id: "me",
+            name: "Jhona",
+            role: NSV3CommunityText.s("Creador", "Founder"),
+            bio: NSV3CommunityText.s("Construyendo NS V3 y escuchando a la comunidad.", "Building NS V3 and listening to the community."),
+            tint: NSV3Theme.activeGreen,
+            messages: 128,
+            guides: 5,
+            achievements: 7,
+            joined: NSV3CommunityText.s("Miembro desde dic 2026", "Member since Dec 2026")
+        ),
+        NSV3CommunityMember(
+            id: "nova",
+            name: "Nova",
+            role: NSV3CommunityText.s("Moderador", "Moderator"),
+            bio: NSV3CommunityText.s("Ayuda, guías y buen ambiente por aquí.", "Help, guides and good vibes around here."),
+            tint: Color(red: 0.66, green: 0.49, blue: 1.0),
+            messages: 64,
+            guides: 7,
+            achievements: 7,
+            joined: NSV3CommunityText.s("Miembro desde nov 2026", "Member since Nov 2026")
+        ),
+        NSV3CommunityMember(
+            id: "kairo",
+            name: "Kairo",
+            role: NSV3CommunityText.s("Miembro", "Member"),
+            bio: NSV3CommunityText.s("Me gusta probar cada novedad antes que nadie.", "I like trying every new thing first."),
+            tint: Color(red: 0.30, green: 0.67, blue: 0.98),
+            messages: 31,
+            guides: 3,
+            achievements: 4,
+            joined: NSV3CommunityText.s("Miembro desde dic 2026", "Member since Dec 2026")
+        ),
+        NSV3CommunityMember(
+            id: "luna",
+            name: "Luna",
+            role: NSV3CommunityText.s("Miembro", "Member"),
+            bio: NSV3CommunityText.s("Fondos bonitos y música de fondo.", "Pretty wallpapers and background music."),
+            tint: Color(red: 0.97, green: 0.48, blue: 0.78),
+            messages: 18,
+            guides: 2,
+            achievements: 3,
+            joined: NSV3CommunityText.s("Miembro desde dic 2026", "Member since Dec 2026")
+        ),
+        NSV3CommunityMember(
+            id: "dex",
+            name: "Dex",
+            role: NSV3CommunityText.s("Miembro", "Member"),
+            bio: NSV3CommunityText.s("Aprendiendo a personalizar mi iPhone.", "Learning to customize my iPhone."),
+            tint: Color(red: 1.0, green: 0.64, blue: 0.35),
+            messages: 12,
+            guides: 1,
+            achievements: 2,
+            joined: NSV3CommunityText.s("Miembro desde dic 2026", "Member since Dec 2026")
+        )
+    ]
+
+    static let tools: [NSV3KitTool] = [
+        NSV3KitTool(
+            id: "keypad",
+            name: "Keypad Theme",
+            icon: "circle.grid.3x3.fill",
+            category: .keypad,
+            summary: NSV3CommunityText.s("Cambia las imágenes del teclado de la app Teléfono por un tema propio.", "Replace the Phone app keypad images with your own theme."),
+            requirement: NSV3CommunityText.s("Acceso al contenedor de la app Teléfono.", "Access to the Phone app container."),
+            requiresSystemGroup: false
+        ),
+        NSV3KitTool(
+            id: "appaudio",
+            name: "App Audio Library",
+            icon: "waveform",
+            category: .sound,
+            summary: NSV3CommunityText.s("Inspecciona, reproduce, reemplaza o añade sonidos en Library/Sounds de una app.", "Inspect, preview, replace or add custom sounds in an app's Library/Sounds."),
+            requirement: NSV3CommunityText.s("Acceso al contenedor de la app. Formatos .caf, .wav, .aiff, .m4a y .mp3.", "Access to the app container. Formats .caf, .wav, .aiff, .m4a and .mp3."),
+            requiresSystemGroup: false
+        ),
+        NSV3KitTool(
+            id: "notifications",
+            name: "Notification Sounds",
+            icon: "bell.fill",
+            category: .sound,
+            summary: NSV3CommunityText.s("Cambia el sonido de notificación de una app por un audio propio.", "Replace an app notification sound with your own audio."),
+            requirement: NSV3CommunityText.s("Acceso al contenedor de la app. Se guarda una copia del original.", "Access to the app container. A backup of the original is saved."),
+            requiresSystemGroup: false
+        ),
+        NSV3KitTool(
+            id: "mobilegestalt",
+            name: "MobileGestalt",
+            icon: "cpu",
+            category: .system,
+            summary: NSV3CommunityText.s("Ajustes del sistema: pantalla, cámara, audio, salud, iPad, inteligencia y avanzado.", "System settings: display, camera, audio, health, iPad, intelligence and advanced."),
+            requirement: NSV3CommunityText.s("Kernel en iOS 17.0–18.7.1, o worse_query desde iOS 26.6.2 con App Group.", "Kernel on iOS 17.0–18.7.1, or worse_query from iOS 26.6.2 with an App Group."),
+            requiresSystemGroup: true
+        ),
+        NSV3KitTool(
+            id: "wallpapers",
+            name: "Wallpapers & Themes",
+            icon: "photo.fill",
+            category: .wallpapers,
+            summary: NSV3CommunityText.s("Añade fondos .tendies a PosterBoard y elige uno como fondo del sistema.", "Add .tendies wallpapers to PosterBoard and set one as your system wallpaper."),
+            requirement: NSV3CommunityText.s("iOS 16 o posterior y acceso al almacén PosterBoard.", "iOS 16 or later and access to the PosterBoard store."),
+            requiresSystemGroup: false
+        ),
+        NSV3KitTool(
+            id: "launchartwork",
+            name: "Launch Artwork",
+            icon: "rectangle.on.rectangle",
+            category: .wallpapers,
+            summary: NSV3CommunityText.s("Sustituye la imagen de inicio de una app por una foto propia.", "Replace an app's launch snapshot with your own photo."),
+            requirement: NSV3CommunityText.s("Acceso al contenedor de SpringBoard. Se crea una copia automática.", "Access to the SpringBoard container. An automatic backup is created."),
+            requiresSystemGroup: false
+        ),
+        NSV3KitTool(
+            id: "region",
+            name: NSV3CommunityText.s("Región & Siri AI", "Region & Siri AI"),
+            icon: "globe",
+            category: .system,
+            summary: NSV3CommunityText.s("Cambia región, modelo regulatorio y perfiles de Siri AI / Apple Intelligence.", "Change region, regulatory model and Siri AI / Apple Intelligence profiles."),
+            requirement: NSV3CommunityText.s("Kernel o worse_query con acceso al SystemGroup.", "Kernel or worse_query with SystemGroup access."),
+            requiresSystemGroup: true
+        ),
+        NSV3KitTool(
+            id: "supervised",
+            name: "Supervised Mode",
+            icon: "lock.shield.fill",
+            category: .system,
+            summary: NSV3CommunityText.s("Activa o desactiva la supervisión y limpia restos falsos de supervisión.", "Enable or disable supervision and clear fake supervision residue."),
+            requirement: NSV3CommunityText.s("Acceso al SystemGroup de ConfigurationProfiles. Nunca debe usarse con MDM real.", "Access to the ConfigurationProfiles SystemGroup. Never use it with real MDM."),
+            requiresSystemGroup: true
+        ),
+        NSV3KitTool(
+            id: "lockscreen",
+            name: NSV3CommunityText.s("Lock Screen Text", "Lock Screen Text"),
+            icon: "textformat",
+            category: .system,
+            summary: NSV3CommunityText.s("Escribe un texto personalizado al pie de la pantalla de bloqueo y un Asset Tag.", "Write custom text at the bottom of the lock screen and an Asset Tag."),
+            requirement: NSV3CommunityText.s("Escritura en SharedDeviceConfiguration.plist, dentro de ConfigurationProfiles.", "Write access to SharedDeviceConfiguration.plist inside ConfigurationProfiles."),
+            requiresSystemGroup: true
+        )
+    ]
+
+    static let guides: [NSV3CommunityGuide] = [
+        NSV3CommunityGuide(
+            id: "keypad",
+            toolID: "keypad",
+            icon: "circle.grid.3x3.fill",
+            colors: [Color(red: 0.22, green: 0.85, blue: 0.66), Color(red: 0.15, green: 0.40, blue: 1.0)],
+            category: NSV3CommunityText.s("Teclado", "Keypad"),
+            minutes: 3,
+            title: NSV3CommunityText.s("Dale estilo a tu teclado", "Style your keypad"),
+            subtitle: NSV3CommunityText.s("Cambia las teclas de la app Teléfono con Keypad Theme.", "Change the Phone app keys with Keypad Theme."),
+            steps: [
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Abre Kit", "Open Kit"), body: NSV3CommunityText.s("Toca Comunidad, entra en Kit y busca Keypad Theme.", "Tap Community, open Kit and find Keypad Theme.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Elige un estilo", "Pick a style"), body: NSV3CommunityText.s("Abre la herramienta, selecciona tus imágenes y pulsa Aplicar.", "Open the tool, select your images and tap Apply.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Míralo en Teléfono", "See it in Phone"), body: NSV3CommunityText.s("Abre la app Teléfono y cambia de apariencia una vez para actualizar las teclas.", "Open the Phone app and switch its appearance once so the keys refresh."))
+            ]
+        ),
+        NSV3CommunityGuide(
+            id: "sounds",
+            toolID: "appaudio",
+            icon: "waveform",
+            colors: [Color(red: 1.0, green: 0.67, blue: 0.35), Color(red: 1.0, green: 0.36, blue: 0.66)],
+            category: NSV3CommunityText.s("Sonido", "Sound"),
+            minutes: 4,
+            title: NSV3CommunityText.s("Sonidos propios para tus apps", "Your own app sounds"),
+            subtitle: NSV3CommunityText.s("Usa App Audio Library para añadir o reemplazar sonidos.", "Use App Audio Library to add or replace sounds."),
+            steps: [
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Elige la app", "Pick the app"), body: NSV3CommunityText.s("En Kit → App Audio Library selecciona la app cuyo sonido quieres cambiar.", "In Kit → App Audio Library select the app whose sound you want to change.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Añade o reemplaza", "Add or replace"), body: NSV3CommunityText.s("Puedes añadir un sonido nuevo o reemplazar uno existente. Formatos .caf, .wav, .aiff, .m4a o .mp3.", "You can add a new sound or replace an existing one. Formats .caf, .wav, .aiff, .m4a or .mp3.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Guarda la copia", "Keep the backup"), body: NSV3CommunityText.s("Antes de escribir se guarda el original; puedes restaurarlo desde la misma ficha.", "The original is backed up before writing; you can restore it from the same sheet."))
+            ]
+        ),
+        NSV3CommunityGuide(
+            id: "wallpapers",
+            toolID: "wallpapers",
+            icon: "photo.fill",
+            colors: [Color(red: 0.32, green: 0.84, blue: 1.0), Color(red: 0.48, green: 0.40, blue: 1.0)],
+            category: NSV3CommunityText.s("Fondos", "Wallpapers"),
+            minutes: 2,
+            title: NSV3CommunityText.s("Fondos que sí puedes usar", "Wallpapers you can really use"),
+            subtitle: NSV3CommunityText.s("Instala un fondo .tendies desde Kit y aplícalo en Ajustes.", "Install a .tendies wallpaper from Kit and apply it in Settings."),
+            steps: [
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Abre Wallpapers", "Open Wallpapers"), body: NSV3CommunityText.s("Entra en Kit y abre Wallpapers & Themes.", "Open Kit and tap Wallpapers & Themes.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Elige y aplica", "Choose and apply"), body: NSV3CommunityText.s("Selecciona uno de los fondos y pulsa Aplicar. Se guarda una copia del estado anterior.", "Select one of the wallpapers and press Apply. A copy of the previous state is saved.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Actívalo en iOS", "Set it in iOS"), body: NSV3CommunityText.s("Si no aparece solo, ve a Ajustes → Fondo de pantalla → Añadir fondo y elige la colección.", "If it does not appear by itself, go to Settings → Wallpaper → Add New Wallpaper and pick the collection."))
+            ]
+        ),
+        NSV3CommunityGuide(
+            id: "gestalt",
+            toolID: "mobilegestalt",
+            icon: "cpu",
+            colors: [Color(red: 0.55, green: 0.54, blue: 1.0), Color(red: 0.27, green: 0.35, blue: 1.0)],
+            category: NSV3CommunityText.s("Sistema", "System"),
+            minutes: 2,
+            title: NSV3CommunityText.s("MobileGestalt y tu iOS", "MobileGestalt and your iOS"),
+            subtitle: NSV3CommunityText.s("Por qué algunas mejoras aparecen bloqueadas en tu iPhone.", "Why some improvements are locked on your iPhone."),
+            steps: [
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Mira el estado", "Check the status"), body: NSV3CommunityText.s("Abre Kit y toca MobileGestalt. La ficha te dice si tu iPhone puede usar la herramienta.", "Open Kit and tap MobileGestalt. The sheet tells you whether your iPhone can use the tool.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("Entiende el requisito", "Understand the requirement"), body: NSV3CommunityText.s("MobileGestalt necesita kernel o worse_query. hotd0g en iOS 18.7.10 solo llega a contenedores de apps.", "MobileGestalt needs kernel or worse_query. hotd0g on iOS 18.7.10 only reaches app containers.")),
+                NSV3CommunityGuideStep(title: NSV3CommunityText.s("No fuerces nada", "Do not force it"), body: NSV3CommunityText.s("Si no es compatible, el botón de aplicar queda bloqueado. Así se evita un fallo que no se puede completar.", "If it is not compatible, the apply button stays locked. That avoids an operation that cannot complete."))
+            ]
+        )
+    ]
+
+    static let featured: [NSV3CommunityFeatured] = [
+        NSV3CommunityFeatured(
+            id: "featured-keypad",
+            badge: NSV3CommunityText.s("NUEVO TUTORIAL", "NEW TUTORIAL"),
+            title: NSV3CommunityText.s("Dale estilo a tu teclado", "Style your keypad"),
+            desc: NSV3CommunityText.s("Aprende a usar Keypad Theme en tres pasos sencillos.", "Learn to use Keypad Theme in three simple steps."),
+            cta: NSV3CommunityText.s("Abrir guía", "Open guide"),
+            icon: "circle.grid.3x3.fill",
+            colors: [Color(red: 0.09, green: 0.79, blue: 0.65), Color(red: 0.18, green: 0.41, blue: 1.0), Color(red: 0.55, green: 0.30, blue: 1.0)],
+            guideID: "keypad",
+            targetSection: nil
+        ),
+        NSV3CommunityFeatured(
+            id: "featured-chat",
+            badge: NSV3CommunityText.s("VISTA PREVIA", "PREVIEW"),
+            title: NSV3CommunityText.s("La comunidad está tomando forma", "The community is taking shape"),
+            desc: NSV3CommunityText.s("Entra a #general y prueba el chat de texto de la comunidad.", "Open #general and try the community text chat."),
+            cta: NSV3CommunityText.s("Entrar al chat", "Open chat"),
+            icon: "bubble.left.and.bubble.right.fill",
+            colors: [Color(red: 0.43, green: 0.29, blue: 1.0), Color(red: 0.77, green: 0.30, blue: 1.0), Color(red: 1.0, green: 0.37, blue: 0.62)],
+            guideID: nil,
+            targetSection: .chat
+        )
+    ]
+
+    static let initialMessages: [NSV3CommunityMessage] = [
+        NSV3CommunityMessage(channel: .announcements, memberID: "me", time: "09:10", text: NSV3CommunityText.s("Bienvenidos a la Comunidad de NS V3. Aquí publicaremos versiones, novedades y tutoriales.", "Welcome to the NS V3 Community. We will post releases, news and tutorials here.")),
+        NSV3CommunityMessage(channel: .announcements, memberID: "nova", time: NSV3CommunityText.s("Ayer", "Yesterday"), text: NSV3CommunityText.s("El tutorial de sonidos personalizados ya está disponible en Guías.", "The custom sounds tutorial is now available in Guides.")),
+        NSV3CommunityMessage(channel: .general, memberID: "kairo", time: "10:12", text: NSV3CommunityText.s("¿Ya probasteis el nuevo Kit? Me gusta que las herramientas bloqueadas expliquen el motivo.", "Have you tried the new Kit yet? I like that blocked tools explain why.")),
+        NSV3CommunityMessage(channel: .general, memberID: "luna", time: "10:14", text: NSV3CommunityText.s("Sí. En mi iOS 18.7.10 MobileGestalt sale bloqueado, pero sonidos y fondos funcionan.", "Yes. On my iOS 18.7.10 MobileGestalt is blocked, but sounds and wallpapers work.")),
+        NSV3CommunityMessage(channel: .general, memberID: "nova", time: "10:15", text: NSV3CommunityText.s("Eso es justo lo que queremos: nada de botones que prometan algo que el iPhone no puede hacer.", "That is exactly the point: no buttons promising something the iPhone cannot do.")),
+        NSV3CommunityMessage(channel: .general, memberID: "me", time: "10:18", text: NSV3CommunityText.s("En la próxima entrega añadimos más guías y pulimos el menú.", "In the next drop we will add more guides and polish the menu.")),
+        NSV3CommunityMessage(channel: .help, memberID: "dex", time: "11:02", text: NSV3CommunityText.s("¿Cómo cambio el sonido de notificación de una app? No encuentro Library/Sounds.", "How do I change an app's notification sound? I cannot find Library/Sounds.")),
+        NSV3CommunityMessage(channel: .help, memberID: "nova", time: "11:05", text: NSV3CommunityText.s("Entra en Kit → App Audio Library y elige la app. Si el sonido no aparece, pulsa Añadir sonido.", "Open Kit → App Audio Library and pick the app. If the sound does not appear, tap Add sound.")),
+        NSV3CommunityMessage(channel: .help, memberID: "dex", time: "11:06", text: NSV3CommunityText.s("Encontrado. Muchas gracias.", "Found it. Thanks a lot.")),
+        NSV3CommunityMessage(channel: .ideas, memberID: "luna", time: "12:20", text: NSV3CommunityText.s("Estaría bien poder ver capturas dentro de los tutoriales.", "It would be nice to see screenshots inside the tutorials.")),
+        NSV3CommunityMessage(channel: .ideas, memberID: "kairo", time: "12:22", text: NSV3CommunityText.s("Y un perfil público con los tutoriales completados.", "And a public profile showing completed tutorials.")),
+        NSV3CommunityMessage(channel: .ideas, memberID: "nova", time: "12:25", text: NSV3CommunityText.s("Apuntado para la siguiente ronda de ideas.", "Noted for the next round of ideas."))
+    ]
+
+    static func member(_ id: String) -> NSV3CommunityMember? {
+        members.first { $0.id == id }
+    }
+
+    static func tool(_ id: String) -> NSV3KitTool? {
+        tools.first { $0.id == id }
+    }
+
+    static func guide(_ id: String) -> NSV3CommunityGuide? {
+        guides.first { $0.id == id }
+    }
+}
+
+// MARK: - Small shared pieces
+struct NSV3CommunityBadge: View {
+    let text: String
+    let tint: Color
+    var dot: Bool = true
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if dot {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 5, height: 5)
+            }
+            Text(text)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(tint.opacity(0.13)))
+        .overlay(Capsule().strokeBorder(tint.opacity(0.26), lineWidth: 0.7))
+    }
+}
+
+struct NSV3CommunityAvatar: View {
+    let memberID: String
+    let size: CGFloat
+
+    var body: some View {
+        if memberID == "me" {
+            NSV3ProfileAvatar(size: size)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.8))
+        } else if let member = NSV3CommunityDemo.member(memberID) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [member.tint.opacity(0.95), member.tint.opacity(0.50)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Text(member.initials)
+                    .font(.system(size: max(9, size * 0.34), weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size, height: size)
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
+        } else {
+            ZStack {
+                Circle().fill(Color.white.opacity(0.12))
+                Text("NS")
+                    .font(.system(size: max(9, size * 0.30), weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size, height: size)
+        }
+    }
+}
+
+struct NSV3CommunityLabel: View {
+    let title: String
+    let trailing: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.35)
+                .foregroundStyle(.white.opacity(0.50))
+            Spacer(minLength: 4)
+            Text(trailing)
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(1.05)
+                .foregroundStyle(.white.opacity(0.36))
+        }
+        .padding(.horizontal, 3)
+        .padding(.top, 3)
+    }
+}
+
+struct NSV3CommunityPageHeader: View {
+    let eyebrow: String
+    let title: String
+    let subtitle: String
+    let icon: String
+    let tint: Color
+    var onOpenProfile: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !eyebrow.isEmpty {
+                    Text(eyebrow)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .tracking(1.25)
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+                Text(title)
+                    .font(.system(size: 36, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.68)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            if let onOpenProfile {
+                Button(action: onOpenProfile) {
+                    NSV3ProfileAvatar(size: 42)
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.44), lineWidth: 1))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .accessibilityLabel(NSV3CommunityText.s("Abrir mi perfil", "Open my profile"))
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(tint.opacity(0.10))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(tint.opacity(0.18), lineWidth: 0.8)
+                    )
+            }
+        }
+    }
+}
+
+// MARK: - Community root
+struct NSV3CommunityView: View {
+    @EnvironmentObject private var appState: AppState
+    let accent: Color
+    @Binding var section: NSV3CommunitySection
+    @StateObject private var model = NSV3CommunityModel()
+    @State private var showMenu = false
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            NSV3CommunityAmbientBackground(palette: section.palette)
+            content
+            if showMenu {
+                menuOverlay
+            }
+        }
+        .accessibilityIdentifier("nsv3.community.root")
+        .onChange(of: section) { _ in
+            if showMenu {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                    showMenu = false
+                }
+            }
+        }
+        .sheet(item: $model.selectedGuide) { guide in
+            let tool = NSV3CommunityDemo.tool(guide.toolID)
+            NSV3CommunityGuideSheet(
+                guide: guide,
+                tool: tool,
+                toolAvailable: tool?.availability(in: appState).isAvailable ?? false,
+                model: model
+            ) {
+                if let tool {
+                    openToolFromGuide(tool)
+                }
+            }
+        }
+        .sheet(item: $model.blockedTool) { tool in
+            NSV3CommunityBlockedToolSheet(
+                tool: tool,
+                reason: tool.availability(in: appState).reason ?? ""
+            )
+        }
+        .fullScreenCover(item: $model.activeTool) { tool in
+            NSV3CommunityToolHost(tool: tool)
+        }
+        .sheet(item: $model.profile) { request in
+            NSV3CommunityProfileSheet(memberID: request.id)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch section {
+        case .summary:
+            NSV3CommunitySummaryView(
+                model: model,
+                accent: accent,
+                onOpenMenu: openMenu,
+                onSelectSection: { section = $0 },
+                onSelectGuide: { model.selectedGuide = $0 },
+                onOpenProfile: { model.profile = NSV3CommunityProfileRequest(id: $0) }
+            )
+        case .chat:
+            NSV3CommunityChatView(
+                model: model,
+                accent: accent,
+                onOpenMenu: openMenu,
+                onOpenProfile: { model.profile = NSV3CommunityProfileRequest(id: $0) }
+            )
+        case .kit:
+            NSV3CommunityKitView(
+                model: model,
+                accent: accent,
+                onOpenMenu: openMenu,
+                onOpenTool: openTool
+            )
+        case .guides:
+            NSV3CommunityGuidesView(
+                accent: accent,
+                onOpenMenu: openMenu,
+                onOpenGuide: { model.selectedGuide = $0 }
+            )
+        case .music:
+            NSV3MusicView(accent: accent, onOpenMenu: openMenu)
+        }
+    }
+
+    private var menuOverlay: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(0.48)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    closeMenu()
+                }
+                .transition(.opacity)
+            NSV3CommunityMenuDrawer(
+                selected: section,
+                accent: accent,
+                onSelect: { newSection in
+                    NSV3Haptics.light()
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        section = newSection
+                        showMenu = false
+                    }
+                },
+                onClose: closeMenu,
+                onProfile: {
+                    closeMenu()
+                    DispatchQueue.main.async {
+                        model.profile = NSV3CommunityProfileRequest(id: "me")
+                    }
+                }
+            )
+            .padding(.top, 12)
+            .padding(.leading, 16)
+            .transition(.move(edge: .leading).combined(with: .opacity))
+        }
+        .zIndex(20)
+    }
+
+    private func openMenu() {
+        NSV3Haptics.light()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            showMenu = true
+        }
+    }
+
+    private func closeMenu() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+            showMenu = false
+        }
+    }
+
+    private func openTool(_ tool: NSV3KitTool) {
+        closeMenu()
+        let availability = tool.availability(in: appState)
+        if availability.isAvailable {
+            model.activeTool = tool
+        } else {
+            model.blockedTool = tool
+        }
+    }
+
+    private func openToolFromGuide(_ tool: NSV3KitTool) {
+        model.selectedGuide = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                section = .kit
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                openTool(tool)
+            }
+        }
+    }
+}
+
+// MARK: - Summary
+struct NSV3CommunitySummaryView: View {
+    @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var music: NSV3MusicPlayer
+    @ObservedObject var model: NSV3CommunityModel
+    let accent: Color
+    let onOpenMenu: () -> Void
+    let onSelectSection: (NSV3CommunitySection) -> Void
+    let onSelectGuide: (NSV3CommunityGuide) -> Void
+    let onOpenProfile: (String) -> Void
+
+    private var featured: NSV3CommunityFeatured {
+        let items = NSV3CommunityDemo.featured
+        guard !items.isEmpty else { return NSV3CommunityDemo.featured[0] }
+        return items[min(max(model.featuredIndex, 0), items.count - 1)]
+    }
+
+    private var kitCounts: (available: Int, locked: Int) {
+        let available = NSV3CommunityDemo.tools.filter { $0.availability(in: appState).isAvailable }.count
+        return (available, NSV3CommunityDemo.tools.count - available)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
+                NSV3CommunityPageHeader(
+                    eyebrow: NSV3CommunityText.s("NS V3 · CURADO PARA TI", "NS V3 · CURATED FOR YOU"),
+                    title: NSV3CommunityText.s("Resumen", "Overview"),
+                    subtitle: NSV3CommunityText.s("Lo que elegimos para ti hoy.", "What we picked for you today."),
+                    icon: "sparkles",
+                    tint: accent,
+                    onOpenProfile: { onOpenProfile("me") }
+                )
+                featuredCard
+                featuredDots
+                Text(NSV3CommunityText.s(
+                    "Selección editorial de NS V3. En la app real se administra desde el panel de Comunidad.",
+                    "Editorial selection from NS V3. In the real app it is managed from the Community panel."
+                ))
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.42))
+                .padding(.horizontal, 3)
+
+                NSV3CommunityLabel(
+                    title: NSV3CommunityText.s("SELECCIÓN NS V3", "NS V3 SELECTION"),
+                    trailing: NSV3CommunityText.s("CURADO", "CURATED")
+                )
+                curatedRow(
+                    icon: "bubble.left.and.bubble.right.fill",
+                    title: "#general",
+                    subtitle: NSV3CommunityText.s(
+                        "Vista previa local. Entra y prueba el chat de texto.",
+                        "Local preview. Open it and try the text chat."
+                    ),
+                    trailing: NSV3CommunityText.s("Vista previa", "Preview"),
+                    tint: Color(red: 0.40, green: 0.78, blue: 1.0)
+                ) {
+                    onSelectSection(.chat)
+                }
+                curatedRow(
+                    icon: "book.fill",
+                    title: NSV3CommunityText.s("Guías", "Guides"),
+                    subtitle: NSV3CommunityText.s("4 tutoriales paso a paso", "4 step-by-step tutorials"),
+                    trailing: "\(NSV3CommunityDemo.guides.count)",
+                    tint: Color(red: 1.0, green: 0.72, blue: 0.38)
+                ) {
+                    onSelectSection(.guides)
+                }
+                curatedRow(
+                    icon: "wrench.and.screwdriver.fill",
+                    title: NSV3CommunityText.s("Kit · mejoras para tu iPhone", "Kit · upgrades for your iPhone"),
+                    subtitle: NSV3CommunityText.s(
+                        "\(kitCounts.available) disponibles · \(kitCounts.locked) bloqueadas",
+                        "\(kitCounts.available) available · \(kitCounts.locked) blocked"
+                    ),
+                    trailing: "\(kitCounts.available)/\(NSV3CommunityDemo.tools.count)",
+                    tint: NSV3Theme.activeGreen
+                ) {
+                    onSelectSection(.kit)
+                }
+                curatedRow(
+                    icon: "music.note",
+                    title: NSV3CommunityText.s("Música · \(music.currentTrack?.title ?? "Catálogo de Zyron")", "Music · \(music.currentTrack?.title ?? "Zyron catalog")"),
+                    subtitle: NSV3CommunityText.s("Reproductor completo dentro de Comunidad", "Full player inside Community"),
+                    trailing: music.isPlaying
+                        ? NSV3CommunityText.s("Sonando", "Playing")
+                        : NSV3CommunityText.s("En pausa", "Paused"),
+                    tint: Color(red: 0.74, green: 0.60, blue: 1.0)
+                ) {
+                    onSelectSection(.music)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 132)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var featuredCard: some View {
+        Button(action: openFeatured) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    Text(featured.badge)
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(1.0)
+                        .foregroundStyle(.white.opacity(0.94))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.24)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
+                    Spacer(minLength: 4)
+                    Image(systemName: featured.icon)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .frame(width: 48, height: 48)
+                        .background(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .fill(Color.white.opacity(0.17))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
+                        )
+                }
+                Spacer(minLength: 42)
+                Text(featured.title)
+                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.72)
+                Text(featured.desc)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 7) {
+                    Text(featured.cta)
+                        .font(.system(size: 12, weight: .bold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(Color.black.opacity(0.26)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8))
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 238, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: featured.colors,
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.26), radius: 22, x: 0, y: 12)
+        }
+        .buttonStyle(NSV3PressStyle())
+        .accessibilityIdentifier("nsv3.community.summary.featured")
+    }
+
+    private var featuredDots: some View {
+        HStack(spacing: 6) {
+            ForEach(NSV3CommunityDemo.featured.indices, id: \.self) { index in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        model.featuredIndex = index
+                    }
+                } label: {
+                    Capsule()
+                        .fill(index == model.featuredIndex ? Color.white : Color.white.opacity(0.28))
+                        .frame(width: index == model.featuredIndex ? 22 : 7, height: 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(NSV3CommunityText.s("Destacado \(index + 1)", "Featured item \(index + 1)"))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 3)
+    }
+
+    private func openFeatured() {
+        if let guideID = featured.guideID, let guide = NSV3CommunityDemo.guide(guideID) {
+            onSelectGuide(guide)
+        } else if let target = featured.targetSection {
+            onSelectSection(target)
+        }
+    }
+
+    private func curatedRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        trailing: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(tint.opacity(0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(tint.opacity(0.18), lineWidth: 0.7)
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.52))
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text(trailing)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.white.opacity(0.07)))
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.32))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 22)
+    }
+}
+
+// MARK: - Chat
+struct NSV3CommunityChatView: View {
+    @EnvironmentObject private var auth: NSV3AuthSession
+    @ObservedObject var model: NSV3CommunityModel
+    let accent: Color
+    let onOpenMenu: () -> Void
+    let onOpenProfile: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
+            NSV3CommunityPageHeader(
+                eyebrow: "",
+                title: "Chat",
+                subtitle: NSV3CommunityText.s("Canales públicos para la comunidad.", "Public channels for the community."),
+                icon: "bubble.left.and.bubble.right.fill",
+                tint: accent,
+                onOpenProfile: { onOpenProfile("me") }
+            )
+            verificationCard
+            channelPicker
+            messagesArea
+            composer
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 104)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var verificationCard: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(NSV3Theme.activeGreen)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(NSV3CommunityText.s("Acceso con tu licencia NS V3", "Access with your NS V3 license"))
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(.white)
+                Text(NSV3CommunityText.s("No necesitas otra contraseña.", "No second password needed."))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.52))
+            }
+            Spacer(minLength: 4)
+            NSV3CommunityBadge(
+                text: auth.isAuthenticated
+                    ? NSV3CommunityText.s("Verificado", "Verified")
+                    : NSV3CommunityText.s("Sin licencia", "No license"),
+                tint: auth.isAuthenticated ? NSV3Theme.activeGreen : NSV3Theme.warm
+            )
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .nsv3Glass(radius: 22)
+    }
+
+    private var channelPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(NSV3CommunityChannel.allCases) { channel in
+                    let selected = channel == model.chatChannel
+                    Button {
+                        NSV3Haptics.light()
+                        model.chatChannel = channel
+                    } label: {
+                        HStack(spacing: 5) {
+                            if channel.isReadOnly {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 8, weight: .bold))
+                            }
+                            Text("#\(channel.title)")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.54))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule()
+                                .fill(selected ? accent.opacity(0.80) : Color.white.opacity(0.055))
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(selected ? 0.26 : 0.09), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var messagesArea: some View {
+        ScrollView {
+            LazyVStack(spacing: 11) {
+                HStack {
+                    Text("# \(model.chatChannel.title)")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.84))
+                    Spacer()
+                    Text(model.chatChannel.isReadOnly
+                         ? NSV3CommunityText.s("Solo lectura", "Read only")
+                         : NSV3CommunityText.s("Todos pueden participar", "Everyone can join"))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.36))
+                }
+                .padding(.horizontal, 2)
+
+                if model.chatChannel.isReadOnly {
+                    HStack(spacing: 8) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(NSV3Theme.warm)
+                        Text(NSV3CommunityText.s(
+                            "Canal de anuncios: solo los administradores pueden publicar.",
+                            "Announcements channel: only admins can post."
+                        ))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.62))
+                        Spacer(minLength: 2)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.045)))
+                }
+
+                ForEach(model.messages(for: model.chatChannel)) { message in
+                    messageRow(message)
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(NSV3CommunityText.s(
+                        "Vista previa local. La sincronización con Supabase se activa en la próxima fase.",
+                        "Local preview. Supabase synchronization arrives in the next phase."
+                    ))
+                    .font(.system(size: 9.5))
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 2)
+                }
+                .foregroundStyle(.white.opacity(0.38))
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
+            }
+            .padding(.vertical, 3)
+        }
+        .scrollIndicators(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func messageRow(_ message: NSV3CommunityMessage) -> some View {
+        let mine = message.memberID == "me"
+        let member = NSV3CommunityDemo.member(message.memberID)
+        let name = mine
+            ? NSV3CommunityText.s("Tú", "You")
+            : (member?.name ?? "NS V3")
+        let role = member?.role ?? NSV3CommunityText.s("Miembro", "Member")
+
+        return HStack(alignment: .top, spacing: 8) {
+            if mine {
+                Spacer(minLength: 34)
+                VStack(alignment: .trailing, spacing: 4) {
+                    messageHeader(name: name, role: role, time: message.time)
+                    messageBubble(message, mine: true)
+                }
+                Button {
+                    onOpenProfile("me")
+                } label: {
+                    NSV3CommunityAvatar(memberID: "me", size: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(NSV3CommunityText.s("Abrir mi perfil", "Open my profile"))
+            } else {
+                Button {
+                    onOpenProfile(message.memberID)
+                } label: {
+                    NSV3CommunityAvatar(memberID: message.memberID, size: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(NSV3CommunityText.s("Abrir perfil de \(name)", "Open \(name)'s profile"))
+                VStack(alignment: .leading, spacing: 4) {
+                    messageHeader(name: name, role: role, time: message.time)
+                    messageBubble(message, mine: false)
+                }
+                Spacer(minLength: 34)
+            }
+        }
+    }
+
+    private func messageHeader(name: String, role: String, time: String) -> some View {
+        HStack(spacing: 5) {
+            Text(name)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.white.opacity(0.84))
+            if role == NSV3CommunityText.s("Moderador", "Moderator") {
+                NSV3CommunityBadge(
+                    text: NSV3CommunityText.s("MOD", "MOD"),
+                    tint: NSV3Theme.activeGreen,
+                    dot: false
+                )
+                .scaleEffect(0.82, anchor: .leading)
+            } else {
+                Text(role)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.36))
+            }
+            Text(time)
+                .font(.system(size: 9))
+                .foregroundStyle(.white.opacity(0.32))
+        }
+    }
+
+    private func messageBubble(_ message: NSV3CommunityMessage, mine: Bool) -> some View {
+        Text(message.text)
+            .font(.system(size: 12.5))
+            .foregroundStyle(.white.opacity(0.94))
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .fill(
+                        mine
+                        ? accent.opacity(0.22)
+                        : Color.white.opacity(0.065)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .strokeBorder(Color.white.opacity(mine ? 0.18 : 0.10), lineWidth: 0.7)
+            )
+    }
+
+    @ViewBuilder
+    private var composer: some View {
+        if model.chatChannel.isReadOnly {
+            HStack(spacing: 7) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10, weight: .bold))
+                Text(NSV3CommunityText.s("Solo lectura", "Read only"))
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(0.48))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(Color.black.opacity(0.20)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+        } else {
+            HStack(spacing: 8) {
+                TextField(
+                    NSV3CommunityText.s("Escribe en #\(model.chatChannel.title)…", "Write in #\(model.chatChannel.title)…"),
+                    text: $model.chatDraft
+                )
+                .font(.system(size: 12.5))
+                .foregroundStyle(.white)
+                .tint(accent)
+                .textInputAutocapitalization(.sentences)
+                .submitLabel(.send)
+                .onSubmit {
+                    model.sendMessage()
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 11)
+                .background(Capsule().fill(Color.black.opacity(0.23)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8))
+
+                Button {
+                    NSV3Haptics.light()
+                    model.sendMessage()
+                } label: {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.07))
+                        .frame(width: 38, height: 38)
+                        .background(
+                            Circle().fill(
+                                LinearGradient(
+                                    colors: [Color(red: 0.58, green: 1.0, blue: 0.83), accent],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        )
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 0.8))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.55 : 1)
+                .accessibilityLabel(NSV3CommunityText.s("Enviar mensaje", "Send message"))
+            }
+        }
+    }
+}
+
+// MARK: - Kit
+struct NSV3CommunityKitView: View {
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject var model: NSV3CommunityModel
+    let accent: Color
+    let onOpenMenu: () -> Void
+    let onOpenTool: (NSV3KitTool) -> Void
+
+    private var filteredTools: [NSV3KitTool] {
+        let query = model.kitSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return NSV3CommunityDemo.tools.filter { tool in
+            let categoryMatches = model.kitCategory == .all || tool.category == model.kitCategory
+            let searchMatches = query.isEmpty
+                || tool.name.lowercased().contains(query)
+                || tool.summary.lowercased().contains(query)
+            return categoryMatches && searchMatches
+        }
+    }
+
+    private var counts: (available: Int, locked: Int) {
+        let available = NSV3CommunityDemo.tools.filter { $0.availability(in: appState).isAvailable }.count
+        return (available, NSV3CommunityDemo.tools.count - available)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
+                NSV3CommunityPageHeader(
+                    eyebrow: "",
+                    title: "Kit",
+                    subtitle: NSV3CommunityText.s(
+                        "Mejoras para tu iPhone, con compatibilidad real.",
+                        "Upgrades for your iPhone, with real compatibility."
+                    ),
+                    icon: "wrench.and.screwdriver.fill",
+                    tint: accent
+                )
+                deviceStatusCard
+                searchBox
+                categoryChips
+                NSV3CommunityLabel(
+                    title: NSV3CommunityText.s("HERRAMIENTAS", "TOOLS"),
+                    trailing: NSV3CommunityText.s("\(filteredTools.count) RESULTADOS", "\(filteredTools.count) RESULTS")
+                )
+                if filteredTools.isEmpty {
+                    emptyState
+                } else {
+                    VStack(spacing: 9) {
+                        ForEach(filteredTools) { tool in
+                            toolRow(tool)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 132)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var deviceStatusCard: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "iphone")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 34, height: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(accent.opacity(0.14))
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("iPhone · iOS \(AppInfo.osVersion)")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("\(SandboxAccess.backend.displayName) · \(AppInfo.machineName)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.50))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                NSV3CommunityBadge(text: "\(counts.available) OK", tint: NSV3Theme.activeGreen)
+                NSV3CommunityBadge(text: "\(counts.locked) \(NSV3CommunityText.s("BLOQUEADAS", "BLOCKED"))", tint: NSV3Theme.alertRed)
+            }
+            Text(NSV3CommunityText.s(
+                "Los estados se calculan con el acceso real de esta build. Las herramientas compatibles abren su configuración; las bloqueadas explican el motivo y no permiten aplicar cambios.",
+                "States come from this build's real access. Compatible tools open their configuration; blocked tools explain why and cannot apply changes."
+            ))
+            .font(.system(size: 9.5))
+            .foregroundStyle(.white.opacity(0.42))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .nsv3Glass(radius: 22)
+    }
+
+    private var searchBox: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.42))
+            TextField(
+                NSV3CommunityText.s("Buscar herramienta…", "Search tools…"),
+                text: $model.kitSearch
+            )
+            .font(.system(size: 12.5))
+            .foregroundStyle(.white)
+            .tint(accent)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
+            if !model.kitSearch.isEmpty {
+                Button {
+                    model.kitSearch = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.40))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(NSV3CommunityText.s("Limpiar búsqueda", "Clear search"))
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .background(
+            Capsule().fill(Color.black.opacity(0.18))
+        )
+        .overlay(
+            Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.8)
+        )
+    }
+
+    private var categoryChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(NSV3KitCategory.allCases) { category in
+                    let selected = category == model.kitCategory
+                    Button {
+                        NSV3Haptics.light()
+                        model.kitCategory = category
+                    } label: {
+                        Text(category.title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(selected ? Color.white : Color.white.opacity(0.52))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule().fill(selected ? accent.opacity(0.82) : Color.white.opacity(0.055))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(Color.white.opacity(selected ? 0.26 : 0.09), lineWidth: 0.7)
+                            )
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.30))
+            Text(NSV3CommunityText.s("No hay herramientas con ese filtro.", "No tools match that filter."))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.60))
+            Button {
+                model.kitSearch = ""
+                model.kitCategory = .all
+            } label: {
+                Text(NSV3CommunityText.s("Limpiar filtros", "Clear filters"))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(accent.opacity(0.14)))
+            }
+            .buttonStyle(NSV3PressStyle())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .nsv3Glass(radius: 22)
+    }
+
+    private func toolRow(_ tool: NSV3KitTool) -> some View {
+        let availability = tool.availability(in: appState)
+        let tint = availability.isAvailable ? NSV3Theme.activeGreen : NSV3Theme.alertRed
+        return Button {
+            NSV3Haptics.light()
+            onOpenTool(tool)
+        } label: {
+            HStack(spacing: 11) {
+                Image(systemName: tool.icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(availability.isAvailable ? Color.white.opacity(0.86) : tint)
+                    .frame(width: 42, height: 42)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(availability.isAvailable ? Color.white.opacity(0.07) : tint.opacity(0.10))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+                    )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(tool.name)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    Text(tool.summary)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.52))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    NSV3CommunityBadge(text: availability.label, tint: tint)
+                        .padding(.top, 1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.28))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 22)
+        .accessibilityIdentifier("nsv3.community.kit.tool.\(tool.id)")
+    }
+}
+
+// MARK: - Guides
+struct NSV3CommunityGuidesView: View {
+    let accent: Color
+    let onOpenMenu: () -> Void
+    let onOpenGuide: (NSV3CommunityGuide) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                NSV3CommunityMenuRow(onOpenMenu: onOpenMenu)
+                NSV3CommunityPageHeader(
+                    eyebrow: "",
+                    title: NSV3CommunityText.s("Guías", "Guides"),
+                    subtitle: NSV3CommunityText.s(
+                        "Aprende a usar Kit y Comunidad paso a paso.",
+                        "Learn to use Kit and Community step by step."
+                    ),
+                    icon: "book.fill",
+                    tint: Color(red: 1.0, green: 0.75, blue: 0.45)
+                )
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(NSV3Theme.activeGreen)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(NSV3CommunityText.s("Contenido práctico", "Practical content"))
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text(NSV3CommunityText.s(
+                            "Cada guía enlaza con su herramienta en Kit.",
+                            "Every guide links to its tool in Kit."
+                        ))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.52))
+                    }
+                    Spacer(minLength: 4)
+                    NSV3CommunityBadge(
+                        text: NSV3CommunityText.s("\(NSV3CommunityDemo.guides.count) guías", "\(NSV3CommunityDemo.guides.count) guides"),
+                        tint: .white.opacity(0.65),
+                        dot: false
+                    )
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .nsv3Glass(radius: 22)
+                NSV3CommunityLabel(
+                    title: NSV3CommunityText.s("APRENDE", "LEARN"),
+                    trailing: NSV3CommunityText.s("PASO A PASO", "STEP BY STEP")
+                )
+                VStack(spacing: 10) {
+                    ForEach(NSV3CommunityDemo.guides) { guide in
+                        guideCard(guide)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 132)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func guideCard(_ guide: NSV3CommunityGuide) -> some View {
+        Button {
+            NSV3Haptics.light()
+            onOpenGuide(guide)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: guide.icon)
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 50, height: 50)
+                    .background(
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: guide.colors,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.26), lineWidth: 0.8)
+                    )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(guide.category.uppercased()) · \(guide.minutes) MIN")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(NSV3Theme.activeGreen)
+                    Text(guide.title)
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(guide.subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.52))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 4) {
+                        Image(systemName: "book.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text(NSV3CommunityText.s("Paso a paso", "Step by step"))
+                            .font(.system(size: 9.5))
+                    }
+                    .foregroundStyle(.white.opacity(0.36))
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.28))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 22)
+        .accessibilityIdentifier("nsv3.community.guide.\(guide.id)")
+    }
+}
+
+struct NSV3CommunityGuideSheet: View {
+    let guide: NSV3CommunityGuide
+    let tool: NSV3KitTool?
+    let toolAvailable: Bool
+    @ObservedObject var model: NSV3CommunityModel
+    let onOpenTool: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(NSV3CommunityText.s("GUÍA DE NS V3", "NS V3 GUIDE"))
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(1.25)
+                        .foregroundStyle(.white.opacity(0.50))
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .accessibilityLabel(NSV3CommunityText.s("Cerrar guía", "Close guide"))
+                }
+                hero
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(guide.title)
+                        .font(.system(size: 27, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text(guide.subtitle)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.58))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                NSV3CommunityLabel(
+                    title: NSV3CommunityText.s("PASOS", "STEPS"),
+                    trailing: NSV3CommunityText.s("\(guide.steps.count) PASOS", "\(guide.steps.count) STEPS")
+                )
+                VStack(spacing: 9) {
+                    ForEach(Array(guide.steps.enumerated()), id: \.element.id) { index, step in
+                        HStack(alignment: .top, spacing: 11) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(guide.colors[0].opacity(0.82)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(step.title)
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(.white)
+                                Text(step.body)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.white.opacity(0.60))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 2)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .nsv3Glass(radius: 20)
+                    }
+                }
+                completionButton
+                if let tool {
+                    toolCard(tool)
+                }
+                Button {
+                    dismiss()
+                } label: {
+                    Text(NSV3CommunityText.s("Cerrar", "Close"))
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(Color.white.opacity(0.07)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            .padding(20)
+        }
+        .scrollIndicators(.hidden)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.04, green: 0.055, blue: 0.11),
+                    Color(red: 0.025, green: 0.03, blue: 0.065)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: guide.colors,
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(height: 142)
+            Image(systemName: guide.icon)
+                .font(.system(size: 67, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.16))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                .padding(.trailing, 16)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.fill")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("\(guide.category.uppercased()) · \(guide.minutes) MIN")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.9)
+                }
+                .foregroundStyle(.white.opacity(0.82))
+                Text(guide.title)
+                    .font(.system(size: 21, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+            }
+            .padding(16)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.9)
+        )
+    }
+
+    private var completionButton: some View {
+        let completed = model.completedGuides.contains(guide.id)
+        return Button {
+            NSV3Haptics.light()
+            var updated = model.completedGuides
+            if completed {
+                updated.remove(guide.id)
+            } else {
+                updated.insert(guide.id)
+            }
+            model.completedGuides = updated
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: completed ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(completed
+                     ? NSV3CommunityText.s("Guía completada", "Guide completed")
+                     : NSV3CommunityText.s("Marcar como completada", "Mark as completed"))
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(completed ? NSV3Theme.activeGreen : Color.white.opacity(0.72))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(Color.white.opacity(0.055)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+        }
+        .buttonStyle(NSV3PressStyle())
+    }
+
+    private func toolCard(_ tool: NSV3KitTool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: tool.icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(toolAvailable ? NSV3Theme.activeGreen : NSV3Theme.alertRed)
+                    .frame(width: 38, height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tool.name)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(toolAvailable
+                         ? NSV3CommunityText.s("Compatible con tu iPhone", "Compatible with your iPhone")
+                         : NSV3CommunityText.s("No disponible en tu iPhone", "Not available on your iPhone"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+                Spacer(minLength: 4)
+                NSV3CommunityBadge(
+                    text: toolAvailable
+                        ? NSV3CommunityText.s("Compatible", "Compatible")
+                        : NSV3CommunityText.s("Bloqueada", "Blocked"),
+                    tint: toolAvailable ? NSV3Theme.activeGreen : NSV3Theme.alertRed
+                )
+            }
+            Text(tool.requirement)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.52))
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                dismiss()
+                onOpenTool()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(toolAvailable
+                         ? NSV3CommunityText.s("Abrir en Kit", "Open in Kit")
+                         : NSV3CommunityText.s("Ver en Kit", "View in Kit"))
+                        .font(.system(size: 12, weight: .bold))
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
+                .background(Capsule().fill(NSV3Theme.activeGreen.opacity(toolAvailable ? 0.24 : 0.10)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.7))
+            }
+            .buttonStyle(NSV3PressStyle())
+        }
+        .padding(12)
+        .nsv3Glass(radius: 22)
+    }
+}
+
+// MARK: - Blocked tool details
+struct NSV3CommunityBlockedToolSheet: View {
+    let tool: NSV3KitTool
+    let reason: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 13) {
+                HStack {
+                    Text("KIT · \(tool.category.title.uppercased())")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(1.15)
+                        .foregroundStyle(NSV3Theme.activeGreen)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .accessibilityLabel(NSV3CommunityText.s("Cerrar", "Close"))
+                }
+                Text(tool.name)
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                HStack(alignment: .top, spacing: 11) {
+                    Image(systemName: tool.icon)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(Color.white.opacity(0.07))
+                        )
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(tool.summary)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(tool.requirement)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 2)
+                }
+                .padding(12)
+                .nsv3Glass(radius: 22)
+
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        Text(NSV3CommunityText.s("Bloqueado en tu iPhone", "Locked on your iPhone"))
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundStyle(NSV3Theme.alertRed)
+                    Text(reason)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.74))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !SandboxAccess.systemGroupWritable {
+                        Text(NSV3CommunityText.s(
+                            "Tu iPhone está en iOS \(AppInfo.osVersion) con \(SandboxAccess.backend.displayName). Ese acceso solo llega a contenedores de apps.",
+                            "Your iPhone runs iOS \(AppInfo.osVersion) with \(SandboxAccess.backend.displayName). That access only reaches app containers."
+                        ))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.44))
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                        .fill(NSV3Theme.alertRed.opacity(0.10))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                        .strokeBorder(NSV3Theme.alertRed.opacity(0.28), lineWidth: 0.8)
+                )
+
+                Text(NSV3CommunityText.s("OPCIONES BLOQUEADAS", "LOCKED OPTIONS"))
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(1.1)
+                    .foregroundStyle(.white.opacity(0.38))
+                HStack(spacing: 7) {
+                    ForEach(lockedOptionNames, id: \.self) { option in
+                        Text(option)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.36))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Color.white.opacity(0.045)))
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+                    }
+                }
+
+                Text(NSV3CommunityText.s("No disponible en tu iOS", "Not available on your iOS"))
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.46))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7))
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text(NSV3CommunityText.s("Cerrar", "Close"))
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Capsule().fill(Color.white.opacity(0.05)))
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            .padding(20)
+        }
+        .scrollIndicators(.hidden)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.035, green: 0.05, blue: 0.10),
+                    Color(red: 0.025, green: 0.03, blue: 0.065)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    private var lockedOptionNames: [String] {
+        switch tool.id {
+        case "mobilegestalt":
+            return NSV3CommunityText.isSpanish
+                ? ["Pantalla", "Cámara", "Salud", "Inteligencia", "Avanzado"]
+                : ["Display", "Camera", "Health", "Intelligence", "Advanced"]
+        case "region":
+            return NSV3CommunityText.isSpanish
+                ? ["Región", "Modelo", "Siri AI"]
+                : ["Region", "Model", "Siri AI"]
+        case "supervised":
+            return NSV3CommunityText.isSpanish
+                ? ["Activar", "Desactivar", "Limpiar"]
+                : ["Enable", "Disable", "Clean"]
+        case "lockscreen":
+            return NSV3CommunityText.isSpanish
+                ? ["Texto de bloqueo", "Asset Tag"]
+                : ["Lock screen text", "Asset Tag"]
+        default:
+            return [NSV3CommunityText.s("Aplicar", "Apply")]
+        }
+    }
+}
+
+// MARK: - Real tool host
+struct NSV3CommunityToolHost: View {
+    let tool: NSV3KitTool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            destination
+                .navigationTitle(tool.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(NSV3CommunityText.s("Cerrar", "Close")) {
+                            dismiss()
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                    }
+                }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private var destination: some View {
+        switch tool.id {
+        case "keypad":
+            KeypadThemeView()
+        case "appaudio", "notifications":
+            NotificationSoundView()
+        case "wallpapers":
+            WallpaperLabView()
+        case "launchartwork":
+            LaunchArtworkView()
+        case "mobilegestalt":
+            MobileGestaltEditorView()
+        case "region":
+            GestaltRegionView()
+        case "supervised":
+            SupervisedModeView()
+        case "lockscreen":
+            NSV3LockScreenTextView()
+        default:
+            VStack(spacing: 10) {
+                Image(systemName: "wrench.and.screwdriver")
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.50))
+                Text(NSV3CommunityText.s("Herramienta no disponible", "Tool unavailable"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+// MARK: - Lock Screen Text tool
+struct NSV3LockScreenTextView: View {
+    @State private var footnote = ""
+    @State private var assetTag = ""
+    @State private var isLoading = true
+    @State private var isWorking = false
+    @State private var message: String?
+    @State private var messageIsError = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(NSV3CommunityText.s("Texto de bloqueo", "Lock screen text"))
+                        .font(.system(size: 24, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text(NSV3CommunityText.s(
+                        "Escribe un texto de una línea al pie de la pantalla de bloqueo y, si quieres, un Asset Tag. Se guarda una copia del archivo antes de escribir.",
+                        "Write a single-line footnote at the bottom of the lock screen and, optionally, an Asset Tag. A backup of the file is saved before writing."
+                    ))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                field(title: "LockScreenFootnote", text: $footnote)
+                field(title: "Asset Tag", text: $assetTag)
+                if let message {
+                    Text(message)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(messageIsError ? NSV3Theme.alertRed : NSV3Theme.activeGreen)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
+                    apply()
+                } label: {
+                    HStack(spacing: 7) {
+                        if isWorking {
+                            NSV3GlassSpinner(size: 15, lineWidth: 1.8, tint: .white)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                        Text(NSV3CommunityText.s("Aplicar cambios", "Apply changes"))
+                            .font(.system(size: 13, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
+                    .background(
+                        Capsule().fill(
+                            LinearGradient(
+                                colors: [NSV3Theme.activeGreen.opacity(0.86), NSV3Theme.activeGreen.opacity(0.50)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    )
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(isWorking || isLoading)
+                .opacity(isWorking || isLoading ? 0.6 : 1)
+                Text(NSV3CommunityText.s(
+                    "El texto puede tardar en verse hasta el siguiente bloqueo/desbloqueo o un respring.",
+                    "The text may not appear until the next lock/unlock or a respring."
+                ))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.40))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+        }
+        .scrollIndicators(.hidden)
+        .onAppear {
+            DispatchQueue.main.async {
+                footnote = (try? SystemSettingsService.currentFootnote()) ?? ""
+                assetTag = SystemSettingsService.currentAssetTag() ?? ""
+                isLoading = false
+            }
+        }
+    }
+
+    private func field(title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title.uppercased())
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(1.0)
+                .foregroundStyle(.white.opacity(0.42))
+            TextField(title, text: text)
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .tint(NSV3Theme.activeGreen)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.055)))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.8))
+        }
+    }
+
+    private func apply() {
+        isWorking = true
+        message = nil
+        messageIsError = false
+        let footnoteValue = footnote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let assetValue = assetTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try SystemSettingsService.apply(footnoteValue.isEmpty ? nil : footnoteValue)
+                try SystemSettingsService.applyAssetTag(assetValue.isEmpty ? nil : assetValue)
+                DispatchQueue.main.async {
+                    isWorking = false
+                    message = NSV3CommunityText.s("Cambios aplicados.", "Changes applied.")
+                    messageIsError = false
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    isWorking = false
+                    message = NSV3CommunityText.s(
+                        "No se pudo escribir el archivo del sistema. Comprueba el acceso e inténtalo de nuevo.",
+                        "Could not write the system file. Check access and try again."
+                    )
+                    messageIsError = true
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Public profile
+struct NSV3CommunityProfileSheet: View {
+    let memberID: String
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("nsv3.profileName") private var profileName = ""
+    @AppStorage("nsv3.discord.verified") private var discordVerified = false
+
+    private var isMe: Bool { memberID == "me" }
+
+    private var member: NSV3CommunityMember {
+        NSV3CommunityDemo.member(memberID) ?? NSV3CommunityDemo.members[0]
+    }
+
+    private var displayName: String {
+        guard isMe else { return member.name }
+        let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "YourName" : trimmed
+    }
+
+    private var role: String {
+        if isMe {
+            return member.role
+        }
+        return member.role
+    }
+
+    private var bannerColors: [Color] {
+        switch memberID {
+        case "nova":
+            return [Color(red: 0.16, green: 0.70, blue: 0.58), Color(red: 0.30, green: 0.38, blue: 0.93)]
+        case "kairo":
+            return [Color(red: 0.20, green: 0.58, blue: 0.95), Color(red: 0.52, green: 0.32, blue: 0.92)]
+        case "luna":
+            return [Color(red: 0.94, green: 0.36, blue: 0.70), Color(red: 0.48, green: 0.30, blue: 0.93)]
+        case "dex":
+            return [Color(red: 1.0, green: 0.58, blue: 0.28), Color(red: 0.66, green: 0.28, blue: 0.63)]
+        default:
+            return [Color(red: 0.18, green: 0.82, blue: 0.63), Color(red: 0.32, green: 0.42, blue: 0.98)]
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(NSV3CommunityText.s("COMUNIDAD · PERFIL PÚBLICO", "COMMUNITY · PUBLIC PROFILE"))
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(1.15)
+                            .foregroundStyle(NSV3Theme.activeGreen)
+                        Text(NSV3CommunityText.s("Perfil de \(displayName)", "\(displayName)'s profile"))
+                            .font(.system(size: 25, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .accessibilityLabel(NSV3CommunityText.s("Cerrar perfil", "Close profile"))
+                }
+
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .bottomLeading) {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: bannerColors,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(height: 112)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.8)
+                            )
+                        NSV3CommunityAvatar(memberID: memberID, size: 76)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.72), lineWidth: 1.5))
+                            .shadow(color: .black.opacity(0.30), radius: 13, x: 0, y: 7)
+                            .padding(.leading, 16)
+                            .offset(y: 38)
+                    }
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(displayName)
+                                .font(.system(size: 23, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.68)
+                            Text(role)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(NSV3Theme.activeGreen)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(NSV3Theme.activeGreen.opacity(0.13)))
+                                .overlay(Capsule().strokeBorder(NSV3Theme.activeGreen.opacity(0.26), lineWidth: 0.6))
+                            if isMe, discordVerified {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(Color(red: 0.28, green: 0.72, blue: 1.0))
+                            }
+                            Spacer(minLength: 2)
+                        }
+                        .padding(.top, 43)
+                        Text(member.bio)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            statBox(value: "\(member.messages)", label: NSV3CommunityText.s("MENSAJES", "MESSAGES"))
+                            statBox(value: "\(member.guides)", label: NSV3CommunityText.s("GUÍAS", "GUIDES"))
+                            statBox(value: "\(member.achievements)", label: NSV3CommunityText.s("LOGROS", "ACHIEVEMENTS"))
+                        }
+                        HStack(spacing: 12) {
+                            Label(member.joined, systemImage: "calendar")
+                            Label(
+                                NSV3CommunityText.s("Licencia NS V3 verificada", "NS V3 license verified"),
+                                systemImage: "checkmark.seal.fill"
+                            )
+                        }
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.white.opacity(0.42))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.bottom, 14)
+                }
+                .nsv3Glass(radius: 24)
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text(NSV3CommunityText.s("Cerrar", "Close"))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Capsule().fill(Color.white.opacity(0.09)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+                }
+                .buttonStyle(NSV3PressStyle())
+            }
+            .padding(20)
+        }
+        .scrollIndicators(.hidden)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.04, green: 0.055, blue: 0.11),
+                    Color(red: 0.025, green: 0.03, blue: 0.065)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    private func statBox(value: String, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+            Text(label)
+                .font(.system(size: 7.5, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(.white.opacity(0.42))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.045)))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+    }
+}
+
+// MARK: - Home mini player
+struct NSV3HomeMiniPlayer: View {
+    @EnvironmentObject private var music: NSV3MusicPlayer
+    let accent: Color
+    let onOpenMusic: () -> Void
+
+    private var progress: CGFloat {
+        guard music.duration > 0 else { return 0 }
+        return CGFloat(min(max(music.elapsed / music.duration, 0), 1))
+    }
+
+    private var status: String {
+        if music.isLoadingTrack {
+            return NSV3CommunityText.s("Cargando pista…", "Loading track…")
+        }
+        if music.isPlaying {
+            return NSV3CommunityText.s("Sonando · toca para abrir Música", "Playing · tap to open Music")
+        }
+        if music.isAvailable {
+            return NSV3CommunityText.s("En pausa · toca para abrir Música", "Paused · tap to open Music")
+        }
+        return NSV3CommunityText.s("Toca para abrir Música", "Tap to open Music")
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Button(action: onOpenMusic) {
+                HStack(spacing: 9) {
+                    Image("NSV3Hero")
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 36, height: 36)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.34), lineWidth: 0.8))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(music.currentTrack?.title ?? NSV3CommunityText.s("Música", "Music"))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(status)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.48))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.76)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(NSV3CommunityText.s("Abrir el reproductor de Música", "Open the Music player"))
+            .accessibilityIdentifier("nsv3.home.mini.open")
+
+            Button {
+                NSV3Haptics.light()
+                music.togglePlayback()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.58, green: 1.0, blue: 0.83), accent],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    if music.isLoadingTrack {
+                        NSV3GlassSpinner(size: 14, lineWidth: 1.8, tint: Color(red: 0.03, green: 0.09, blue: 0.07))
+                    } else {
+                        Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.07))
+                    }
+                }
+                .frame(width: 34, height: 34)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 0.7))
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(!music.isAvailable || music.isLoadingTrack)
+            .opacity(!music.isAvailable || music.isLoadingTrack ? 0.6 : 1)
+            .accessibilityLabel(music.isPlaying
+                                ? NSV3CommunityText.s("Pausar música", "Pause music")
+                                : NSV3CommunityText.s("Reproducir música", "Play music"))
+            .accessibilityIdentifier("nsv3.home.mini.toggle")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.045, green: 0.060, blue: 0.110).opacity(0.96),
+                            Color(red: 0.035, green: 0.047, blue: 0.085).opacity(0.88)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.30), radius: 14, x: 0, y: 8)
+        )
+        .overlay(alignment: .bottom) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.10))
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: max(2, proxy.size.width * progress))
+                }
+            }
+            .frame(height: 2)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 3)
+        }
+        .accessibilityIdentifier("nsv3.home.mini")
+    }
+}
