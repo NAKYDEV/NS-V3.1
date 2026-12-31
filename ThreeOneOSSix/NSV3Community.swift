@@ -114,7 +114,14 @@ struct NSV3ProfileBannerView: View {
         return NSV3GIFLoader.animatedImage(data: data) ?? UIImage(data: data)
     }
 
-    var body: some View {
+    private var assetAspectRatio: CGFloat? {
+        guard let url = assetURL,
+              let image = UIImage(contentsOfFile: url.path),
+              image.size.height > 0 else { return nil }
+        return image.size.width / image.size.height
+    }
+
+    private var bannerSurface: some View {
         GeometryReader { proxy in
             ZStack {
                 LinearGradient(
@@ -125,11 +132,6 @@ struct NSV3ProfileBannerView: View {
                 if let url = assetURL {
                     NSV3GIFBackgroundView(url: url, animated: animations && !reduceMotion)
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect(CGFloat(bannerZoom))
-                        .offset(
-                            x: CGFloat(bannerOffsetX) * proxy.size.width,
-                            y: CGFloat(bannerOffsetY) * proxy.size.height
-                        )
                 } else if let image = localImage {
                     Image(uiImage: image)
                         .resizable()
@@ -161,7 +163,23 @@ struct NSV3ProfileBannerView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
         }
-        .frame(height: clampedHeight)
+    }
+
+    @ViewBuilder
+    private var adaptiveBanner: some View {
+        if let aspect = assetAspectRatio {
+            // Los banners animados de Zyron se muestran completos: la altura
+            // se calcula con la proporción real del GIF, sin recortarlo.
+            bannerSurface
+                .aspectRatio(aspect, contentMode: .fit)
+        } else {
+            bannerSurface
+                .frame(height: clampedHeight)
+        }
+    }
+
+    var body: some View {
+        adaptiveBanner
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -232,8 +250,8 @@ struct NSV3ProfileBannerEditorSheet: View {
                                 .font(.system(size: 27, weight: .heavy, design: .rounded))
                                 .foregroundStyle(.white)
                             Text(NSV3CommunityText.s(
-                                "Elige el tamaño, ajusta el encuadre y usa una foto de tu galería o un banner animado de Zyron. Se ve en tu perfil y en Ajustes.",
-                                "Choose the height, adjust the framing and use a photo from your gallery or an animated Zyron banner. It appears in your profile and Settings."
+                                "Elige una foto de tu galería y ajusta su tamaño y encuadre, o usa un banner animado de Zyron, que se verá completo con su proporción original. Se muestra en tu perfil y en Ajustes.",
+                                "Choose a photo from your gallery and adjust its height and framing, or use an animated Zyron banner that is shown in full with its original aspect ratio. It appears in your profile and Settings."
                             ))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.white.opacity(0.58))
@@ -246,8 +264,12 @@ struct NSV3ProfileBannerEditorSheet: View {
                             cornerRadius: 26
                         )
 
-                        sizeSection
-                        framingSection
+                        if assetID.isEmpty {
+                            sizeSection
+                            framingSection
+                        } else {
+                            gifFullSizeNote
+                        }
                         gallerySection
                         zyronSection
 
@@ -463,6 +485,37 @@ struct NSV3ProfileBannerEditorSheet: View {
             }
             .buttonStyle(NSV3PressStyle())
         }
+    }
+
+    private var gifFullSizeNote: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "aspectratio.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 32, height: 32)
+                .background(accent.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(NSV3CommunityText.s("GIF completo", "Full GIF"))
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(.white)
+                Text(NSV3CommunityText.s(
+                    "El banner animado se adapta a la proporción real del GIF para verse completo, sin recortes. Elige una foto de tu galería si quieres usar los tamaños y el encuadre manual.",
+                    "The animated banner follows the GIF's real aspect ratio so it is fully visible without cropping. Choose a photo from your gallery to use manual heights and framing."
+                ))
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.50))
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7)
+        )
     }
 
     private var zyronSection: some View {

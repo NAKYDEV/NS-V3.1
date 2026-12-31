@@ -760,7 +760,7 @@ struct NSV3AppBackground: View {
         _ = backgroundCatalogRevision
         guard !selectedBackground.isEmpty,
               selectedBackground != "atoms",
-              let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
+              let info = NSV3AppBackgrounds.entries.first(where: { $0.id == selectedBackground }),
               let url = NSV3Backgrounds.fileURL(for: info),
               FileManager.default.fileExists(atPath: url.path) else {
             return nil
@@ -969,13 +969,23 @@ final class NSV3SyncCenter: ObservableObject {
     }
 
     private func ensureBackground(session: NSV3Session) async {
-        guard let selected = UserDefaults.standard.string(forKey: "nsv3.background"),
-              let info = NSV3Backgrounds.entries.first(where: { $0.id == selected }) else { return }
-        if (try? await NSV3Backgrounds.download(info, session: session)) != nil {
-            UserDefaults.standard.set(
-                Date().timeIntervalSince1970,
-                forKey: "nsv3.backgroundCatalogRevision"
-            )
+        if let selected = UserDefaults.standard.string(forKey: "nsv3.background"),
+           selected != "atoms",
+           let info = NSV3AppBackgrounds.entries.first(where: { $0.id == selected }),
+           (try? await NSV3Backgrounds.download(info, session: session)) != nil {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.backgroundCatalogRevision")
+        }
+        if let cover = UserDefaults.standard.string(forKey: "nsv3.cover.assetId"),
+           !cover.isEmpty,
+           let info = NSV3Banners.entries.first(where: { $0.id == cover }),
+           (try? await NSV3Backgrounds.download(info, session: session)) != nil {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.bannerCatalogRevision")
+        }
+        if let profileBanner = UserDefaults.standard.string(forKey: "nsv3.profileBanner.assetId"),
+           !profileBanner.isEmpty,
+           let info = NSV3Banners.entries.first(where: { $0.id == profileBanner }),
+           (try? await NSV3Backgrounds.download(info, session: session)) != nil {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "nsv3.bannerRevision")
         }
     }
 }
@@ -1447,25 +1457,31 @@ struct NSV3StoredMediaView: View {
 
 struct NSV3TopBanner: View {
     let accent: Color
-    @AppStorage("nsv3.background") private var selectedBackground = ""
-    @AppStorage("nsv3.backgroundCatalogRevision") private var backgroundCatalogRevision = 0.0
-    @AppStorage("nsv3.banner.zoom") private var bannerZoom = 1.0
-    @AppStorage("nsv3.banner.offsetX") private var bannerOffsetX = 0.0
-    @AppStorage("nsv3.banner.offsetY") private var bannerOffsetY = 0.0
+    @AppStorage("nsv3.cover.assetId") private var coverAssetID = ""
+    @AppStorage("nsv3.bannerCatalogRevision") private var bannerCatalogRevision = 0.0
 
     private var selectedURL: URL? {
-        _ = backgroundCatalogRevision
-        guard !selectedBackground.isEmpty,
-              let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
+        _ = bannerCatalogRevision
+        guard !coverAssetID.isEmpty,
+              let info = NSV3Banners.entries.first(where: { $0.id == coverAssetID }),
               let url = NSV3Backgrounds.fileURL(for: info),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
 
+    private var coverAspectRatio: CGFloat {
+        if let url = selectedURL,
+           let image = UIImage(contentsOfFile: url.path),
+           image.size.height > 0 {
+            return image.size.width / image.size.height
+        }
+        return 16.0 / 9.0
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let height = width * 0.44
+            let height = width / coverAspectRatio
             ZStack {
                 if let url = selectedURL {
                     NSV3GIFBackgroundView(url: url)
@@ -1480,9 +1496,6 @@ struct NSV3TopBanner: View {
                 }
             }
             .frame(width: width, height: height)
-            .scaleEffect(CGFloat(bannerZoom))
-            .offset(x: CGFloat(bannerOffsetX) * width, y: CGFloat(bannerOffsetY) * height)
-            .frame(width: width, height: height)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
@@ -1491,7 +1504,7 @@ struct NSV3TopBanner: View {
             )
             .shadow(color: .black.opacity(0.24), radius: 16, x: 0, y: 8)
         }
-        .aspectRatio(1.0 / 0.44, contentMode: .fit)
+        .aspectRatio(coverAspectRatio, contentMode: .fit)
         .accessibilityLabel("NS V3")
     }
 }
@@ -1815,6 +1828,7 @@ struct NSV3RootView: View {
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
     @AppStorage("nsv3.profileName") private var communityProfileName = ""
+    @AppStorage("nsv3.background") private var selectedAppBackground = ""
     @StateObject private var syncCenter = NSV3SyncCenter()
     @StateObject private var musicPlayer = NSV3MusicPlayer()
     @StateObject private var updateCenter = NSV3UpdateCenter()
@@ -1944,6 +1958,11 @@ struct NSV3RootView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
+            // Los 12 GIF de banners de versiones anteriores nunca deben quedar
+            // como fondo de la app. El fondo Normal vuelve a ser el valor base.
+            if NSV3Backgrounds.fallbackEntries.contains(where: { $0.id == selectedAppBackground }) {
+                selectedAppBackground = ""
+            }
             appState.detectSupport()
             patchStore.reload()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
@@ -1978,7 +1997,7 @@ struct NSV3RootView: View {
                     duration: 7
                 )
             }
-            await NSV3Backgrounds.refreshCatalog(session: auth.session)
+            await NSV3AppBackgrounds.refreshCatalog(session: auth.session)
             await NSV3Banners.refreshCatalog(session: auth.session)
             await syncCenter.autoSync(session: auth.session)
             await musicPlayer.loadCloud(session: auth.session)
@@ -3468,6 +3487,8 @@ struct NSV3SettingsView: View {
     @AppStorage("nsv3.glass") private var glassLevel = 0.70
     @AppStorage("nsv3.background") private var selectedBackground = ""
     @AppStorage("nsv3.backgroundCatalogRevision") private var backgroundCatalogRevision = 0.0
+    @AppStorage("nsv3.cover.assetId") private var coverAssetID = ""
+    @AppStorage("nsv3.bannerCatalogRevision") private var bannerCatalogRevision = 0.0
     @AppStorage("nsv3.profileName") private var profileName = ""
     @AppStorage("nsv3.discord.id") private var discordID = ""
     @AppStorage("nsv3.discord.verified") private var discordVerified = false
@@ -3484,6 +3505,7 @@ struct NSV3SettingsView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var loginPhotoItem: PhotosPickerItem?
     @State private var showBackgroundPicker = false
+    @State private var showCoverPicker = false
     @AppStorage("nsv3.mediaRevision") private var mediaRevision = 0
     @AppStorage("nsv3.avatarRevision") private var avatarRevision = 0.0
     @AppStorage("nsv3.bannerRevision") private var bannerRevision = 0.0
@@ -3521,6 +3543,7 @@ struct NSV3SettingsView: View {
                 colorRow
                 animationsRow
                 glassRow
+                coverSection
                 backgroundSection
                 sectionLabel("INICIO DE SESIÓN", trailing: "LOGIN")
                 loginImageRow
@@ -3598,6 +3621,10 @@ struct NSV3SettingsView: View {
         }
         .sheet(isPresented: $showBackgroundPicker) {
             NSV3BackgroundPickerSheet(accent: accent)
+                .environmentObject(auth)
+        }
+        .sheet(isPresented: $showCoverPicker) {
+            NSV3CoverBannerPickerSheet(accent: accent)
                 .environmentObject(auth)
         }
         .sheet(isPresented: $showProfileBannerEditor) {
@@ -4642,15 +4669,86 @@ struct NSV3SettingsView: View {
     }
 
     @ViewBuilder
+    private var coverSection: some View {
+        sectionLabel("BANNER DE LA APP", trailing: "PRINCIPAL")
+        Button {
+            showCoverPicker = true
+        } label: {
+            HStack(spacing: 11) {
+                coverPreview
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cambiar banner de la app")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(coverLabel)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.52))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("Ver banners")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(accent.opacity(0.86))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.42))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .contentShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .nsv3Glass(radius: 21)
+        Text("Se muestra en Inicio y Funciones. Es independiente del fondo de la app y del banner de tu perfil.")
+            .font(.system(size: 9.5))
+            .foregroundStyle(.white.opacity(0.40))
+            .padding(.horizontal, 3)
+            .padding(.bottom, 2)
+    }
+
+    private var coverLabel: String {
+        _ = bannerCatalogRevision
+        guard !coverAssetID.isEmpty else { return "Banner NS" }
+        return NSV3Banners.entries.first(where: { $0.id == coverAssetID })?.label ?? "Banner animado"
+    }
+
+    private var coverPreview: some View {
+        Group {
+            if coverAssetID.isEmpty {
+                Image("NSV3BannerDefault")
+                    .resizable()
+                    .scaledToFill()
+            } else if let info = NSV3Banners.entries.first(where: { $0.id == coverAssetID }),
+                      let url = NSV3Backgrounds.fileURL(for: info),
+                      FileManager.default.fileExists(atPath: url.path) {
+                NSV3GIFBackgroundView(url: url, animated: false)
+            } else {
+                LinearGradient(
+                    colors: [accent.opacity(0.7), Color(red: 0.15, green: 0.10, blue: 0.36)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+        }
+        .frame(width: 58, height: 42)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7)
+        )
+    }
+
+    @ViewBuilder
     private var backgroundSection: some View {
-        sectionLabel("FONDO DE LA APP", trailing: "ZYRON")
+        sectionLabel("FONDO DE LA APP", trailing: "NS V3")
         Button {
             showBackgroundPicker = true
         } label: {
             HStack(spacing: 11) {
                 backgroundPreview
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Elige tu fondo")
+                    Text("Cambiar fondo de la app")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                     Text(selectedBackgroundLabel)
@@ -4686,9 +4784,9 @@ struct NSV3SettingsView: View {
             return "Red de átomos"
         }
         if selectedBackground.isEmpty {
-            return "Portada NS"
+            return "Normal"
         }
-        return NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground })?.label
+        return NSV3AppBackgrounds.entries.first(where: { $0.id == selectedBackground })?.label
             ?? "Fondo animado"
     }
 
@@ -4710,21 +4808,17 @@ struct NSV3SettingsView: View {
                         .foregroundStyle(.white.opacity(0.88))
                 }
             } else if selectedBackground.isEmpty {
-                Image("NSV3BannerDefault")
-                    .resizable()
-                    .scaledToFill()
-            } else if let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
+                NSV3AmbientBackground(accent: accent, animated: false)
+            } else if let info = NSV3AppBackgrounds.entries.first(where: { $0.id == selectedBackground }),
                       let url = NSV3Backgrounds.fileURL(for: info),
                       FileManager.default.fileExists(atPath: url.path) {
                 NSV3GIFBackgroundView(url: url, animated: false)
-            } else if let image = UIImage(named: "NSV3BG_\(selectedBackground)") {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
             } else {
-                Image("NSV3BannerDefault")
-                    .resizable()
-                    .scaledToFill()
+                LinearGradient(
+                    colors: [accent.opacity(0.65), Color(red: 0.10, green: 0.08, blue: 0.26)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             }
         }
         .frame(width: 58, height: 42)
@@ -5594,14 +5688,14 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.53"
-    static let build = 53
+    static let version = "3.54"
+    static let build = 54
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let highlights: [String] = [
-        "Identidad @usuario única en Comunidad: cada perfil tiene un identificador que se puede cambiar y se usa para saber a quién se asignan los roles, manteniendo el inicio de sesión con la licencia de Zyron.",
-        "Banner de perfil renovado: elige su altura (compacto, estándar o grande), ajusta zoom y posición, usa una foto de tu galería o descarga y usa uno de los banners animados de Zyron. Se muestra más grande en tu perfil y en Ajustes.",
-        "Fondo global de la app: el selector de Ajustes ahora cambia el fondo real de todas las pantallas. Incluye la nueva red de átomos conectados, fondos animados de Zyron y un catálogo remoto que puedes ampliar sin recompilar.",
-        "Transiciones animadas al cambiar entre pestañas y secciones de Comunidad, con entrada y salida fluidas respetando Reducir movimiento. El menú lateral estrena el logo oficial de NS V3 en su cabecera.",
+        "Fondos y banners quedan separados. El selector de fondo de la app ofrece únicamente Normal y Red de átomos; los GIF de banners ya no aparecen como fondos. Los fondos animados nuevos tendrán su propio catálogo independiente.",
+        "El banner de perfil con GIF de Zyron usa la proporción real del archivo y se ve completo, sin recortes. Las fotos de la galería mantienen los tamaños y el encuadre manual.",
+        "La portada superior de Inicio y Funciones tiene ahora su propio selector de banners, independiente del fondo de la app y del banner de perfil.",
+        "Se mantienen las transiciones entre pestañas y secciones, el logo oficial en el menú lateral y la identidad @usuario única en Comunidad.",
         "Corrige los parches después de borrar y reinstalar Free Fire: NS V3 ya no reutiliza el contenedor antiguo que LaunchServices conserva. Comprueba que la carpeta del juego siga existiendo, descarta rutas fantasma y busca el contenedor actual antes de aplicar. Evita el error «File Documents doesn't exist» y el grant -6.",
         "Diagnóstico universal: en Ajustes, Compatibilidad y al fallar un parche se puede ver y copiar un informe con versión de iOS, dispositivo, backend, App Group, firma, últimos accesos y el motivo real del fallo. Funciona en todos los iOS, no solo en hotd0g.",
         "Comunidad abre directamente en Resumen, rediseñado con vidrio líquido y accesos rápidos en mosaico. El menú lateral, los perfiles y las hojas usan cristal más transparente, bordes finos y esquinas amplias.",
@@ -6474,84 +6568,198 @@ struct NSV3BackgroundThumbnail: View {
     }
 }
 
-struct NSV3BackgroundPickerSheet: View {
+struct NSV3CoverBannerPickerSheet: View {
     let accent: Color
     @EnvironmentObject private var auth: NSV3AuthSession
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("nsv3.background") private var selectedBackground = ""
-    @AppStorage("nsv3.backgroundCatalogRevision") private var backgroundCatalogRevision = 0.0
-    @State private var selectedCategory = "Todos"
+    @AppStorage("nsv3.cover.assetId") private var coverAssetID = ""
+    @AppStorage("nsv3.bannerCatalogRevision") private var bannerCatalogRevision = 0.0
     @State private var downloading = ""
     @State private var message = ""
-    @AppStorage("nsv3.banner.zoom") private var bannerZoom = 1.0
-    @AppStorage("nsv3.banner.offsetX") private var bannerOffsetX = 0.0
-    @AppStorage("nsv3.banner.offsetY") private var bannerOffsetY = 0.0
-    @State private var showBannerCrop = false
-    private let categories = ["Todos", "Base", "Anime", "Oscuros", "Flores", "Blancos", "Nuevos"]
-    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+    private let columns = [
+        GridItem(.flexible(), spacing: 8),
+        GridItem(.flexible(), spacing: 8)
+    ]
 
-    private func category(of id: String) -> String {
-        switch id {
-        case "eyesbanner", "cryingbanner": return "Anime"
-        case "Banner1", "Banner2", "Banner3", "Banner7": return "Oscuros"
-        case "Banner4", "Banner5": return "Flores"
-        case "TreeBanner", "Banner6", "Banner8", "Banner9": return "Blancos"
-        default: return "Nuevos"
-        }
-    }
-
-    private var filteredBackgrounds: [NSV3BackgroundInfo] {
-        _ = backgroundCatalogRevision
-        return NSV3Backgrounds.entries.filter {
-            selectedCategory == "Todos" || category(of: $0.id) == selectedCategory
-        }
+    private var banners: [NSV3BackgroundInfo] {
+        _ = bannerCatalogRevision
+        return NSV3Banners.entries
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Elige el fondo global de NS V3. La red de átomos es local; los fondos GIF se descargan desde Zyron.")
+                    Text("Elige el banner principal que se muestra en Inicio y Funciones. Se ve completo, con la proporción original del GIF. No cambia el fondo de la app ni tu banner de perfil.")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.55))
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(categories, id: \.self) { name in
-                                Button {
-                                    selectedCategory = name
-                                } label: {
-                                    Text(name)
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(selectedCategory == name ? .white : .white.opacity(0.56))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(
-                                            Capsule().fill(selectedCategory == name ? accent.opacity(0.74) : Color.white.opacity(0.06))
-                                        )
-                                        .overlay(Capsule().strokeBorder(Color.white.opacity(selectedCategory == name ? 0.28 : 0.11), lineWidth: 0.7))
-                                }
-                                .buttonStyle(NSV3PressStyle())
+                        .fixedSize(horizontal: false, vertical: true)
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        coverTile(
+                            label: "Banner NS",
+                            imageName: "NSV3BannerDefault",
+                            selected: coverAssetID.isEmpty,
+                            downloading: false
+                        ) {
+                            withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+                                coverAssetID = ""
+                            }
+                            NSV3Haptics.light()
+                        }
+                        ForEach(banners) { banner in
+                            coverTile(
+                                label: banner.label,
+                                info: banner,
+                                selected: coverAssetID == banner.id,
+                                downloading: downloading == banner.id
+                            ) {
+                                guard downloading.isEmpty else { return }
+                                Task { await apply(banner) }
                             }
                         }
                     }
+                    if !message.isEmpty {
+                        Text(message)
+                            .font(.system(size: 10))
+                            .foregroundStyle(NSV3Theme.warm)
+                    }
+                    Text("Los banners se descargan desde Zyron y quedan disponibles sin conexión.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .padding(18)
+            }
+            .scrollIndicators(.hidden)
+            .background(Color(red: 0.035, green: 0.035, blue: 0.07).ignoresSafeArea())
+            .navigationTitle("Banner de la app")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Cerrar") { dismiss() }
+                        .foregroundStyle(accent)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            await NSV3Banners.refreshCatalog(session: auth.session)
+        }
+    }
+
+    private func coverTile(
+        label: String,
+        imageName: String? = nil,
+        info: NSV3BackgroundInfo? = nil,
+        selected: Bool,
+        downloading: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ZStack(alignment: .bottomLeading) {
+                if let info {
+                    NSV3BackgroundThumbnail(info: info, accent: accent, animated: selected)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 96)
+                        .clipped()
+                } else if let imageName {
+                    Image(imageName)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 96)
+                        .clipped()
+                }
+                LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 96)
+                    .allowsHitTesting(false)
+                Text(label)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                if downloading {
+                    NSV3GlassSpinner(size: 18, lineWidth: 2.0)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                } else if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 96)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(
+                        selected ? accent : Color.white.opacity(0.14),
+                        lineWidth: selected ? 2 : 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(!downloading.isEmpty)
+    }
+
+    @MainActor
+    private func apply(_ info: NSV3BackgroundInfo) async {
+        guard let session = auth.session else {
+            message = "Inicia sesión para descargar banners."
+            return
+        }
+        downloading = info.id
+        message = ""
+        defer { downloading = "" }
+        do {
+            _ = try await NSV3Backgrounds.download(info, session: session)
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                coverAssetID = info.id
+            }
+            NSV3Haptics.success()
+        } catch {
+            message = "No se pudo descargar el banner: \(error.localizedDescription)"
+        }
+    }
+}
+
+struct NSV3BackgroundPickerSheet: View {
+    let accent: Color
+    @EnvironmentObject private var auth: NSV3AuthSession
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("nsv3.background") private var selectedBackground = ""
+    @AppStorage("nsv3.backgroundCatalogRevision") private var backgroundCatalogRevision = 0.0
+    @State private var downloading = ""
+    @State private var message = ""
+    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+    private var filteredBackgrounds: [NSV3BackgroundInfo] {
+        _ = backgroundCatalogRevision
+        return NSV3AppBackgrounds.entries
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Elige el fondo global de NS V3. Por ahora están disponibles el fondo Normal y la Red de átomos. Los fondos animados nuevos tendrán su propio catálogo, separado de los banners.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.55))
                     LazyVGrid(columns: columns, spacing: 8) {
-                        if selectedCategory == "Todos" || selectedCategory == "Base" {
-                            tile(label: "Portada NS", selected: selectedBackground.isEmpty, downloading: false, imageName: "NSV3BannerDefault") {
-                                withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
-                                    selectedBackground = ""
-                                }
-                                bannerZoom = 1
-                                bannerOffsetX = 0
-                                bannerOffsetY = 0
+                        tile(label: "Normal", selected: selectedBackground.isEmpty, downloading: false, isNormal: true) {
+                            withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+                                selectedBackground = ""
                             }
-                            tile(label: "Red de átomos", selected: selectedBackground == "atoms", downloading: false, isAtoms: true) {
-                                NSV3Haptics.light()
-                                withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
-                                    selectedBackground = "atoms"
-                                }
-                                bannerZoom = 1
-                                bannerOffsetX = 0
-                                bannerOffsetY = 0
+                        }
+                        tile(label: "Red de átomos", selected: selectedBackground == "atoms", downloading: false, isAtoms: true) {
+                            NSV3Haptics.light()
+                            withAnimation(.spring(response: 0.40, dampingFraction: 0.86)) {
+                                selectedBackground = "atoms"
                             }
                         }
                         ForEach(filteredBackgrounds) { background in
@@ -6570,7 +6778,7 @@ struct NSV3BackgroundPickerSheet: View {
                             .font(.system(size: 10))
                             .foregroundStyle(NSV3Theme.warm)
                     }
-                    Text("El fondo elegido se aplica a toda la app. Los GIF también se usan como portada de Inicio y Funciones; Zyron puede añadir más fondos sin recompilar.")
+                    Text("El fondo elegido se aplica a toda la app, sin modificar tu banner de perfil ni la portada de Inicio. Los banners se eligen en sus propias secciones.")
                         .font(.system(size: 10))
                         .foregroundStyle(.white.opacity(0.45))
                 }
@@ -6589,28 +6797,8 @@ struct NSV3BackgroundPickerSheet: View {
         }
         .preferredColorScheme(.dark)
         .task {
-            await NSV3Backgrounds.refreshCatalog(session: auth.session)
+            await NSV3AppBackgrounds.refreshCatalog(session: auth.session)
         }
-        .fullScreenCover(isPresented: $showBannerCrop) {
-            NSV3CropAdjustView(
-                title: "Ajustar encuadre de la portada",
-                image: bannerPreviewImage,
-                accent: accent,
-                aspectRatio: 1.0 / 0.44,
-                zoom: $bannerZoom,
-                offsetX: $bannerOffsetX,
-                offsetY: $bannerOffsetY
-            )
-        }
-    }
-
-    private var bannerPreviewImage: UIImage? {
-        guard !selectedBackground.isEmpty,
-              let info = NSV3Backgrounds.entries.first(where: { $0.id == selectedBackground }),
-              let url = NSV3Backgrounds.fileURL(for: info) else {
-            return UIImage(named: "NSV3BannerDefault")
-        }
-        return UIImage(contentsOfFile: url.path)
     }
 
     private func tile(
@@ -6619,12 +6807,18 @@ struct NSV3BackgroundPickerSheet: View {
         downloading: Bool,
         imageName: String? = nil,
         background: NSV3BackgroundInfo? = nil,
+        isNormal: Bool = false,
         isAtoms: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             ZStack(alignment: .bottomLeading) {
-                if isAtoms {
+                if isNormal {
+                    NSV3AmbientBackground(accent: accent, animated: false)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 96)
+                        .clipped()
+                } else if isAtoms {
                     ZStack {
                         LinearGradient(
                             colors: [
@@ -6704,10 +6898,6 @@ struct NSV3BackgroundPickerSheet: View {
             withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
                 selectedBackground = info.id
             }
-            bannerZoom = 1
-            bannerOffsetX = 0
-            bannerOffsetY = 0
-            showBannerCrop = true
         } catch {
             message = "No se pudo descargar el fondo: \(error.localizedDescription)"
         }

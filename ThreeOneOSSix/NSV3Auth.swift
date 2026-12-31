@@ -1241,8 +1241,6 @@ private struct NSV3BannerManifest: Decodable {
 }
 
 enum NSV3Backgrounds {
-    private static let catalogKey = "nsv3.catalog.backgrounds.raw"
-
     static let fallbackEntries: [NSV3BackgroundInfo] = [
         NSV3BackgroundInfo(id: "TreeBanner", label: "Árbol blanco", fileId: "fil_87a8775d", sha256: "bcf854365d936cc92d534f4c0addc3d47cae7f7da54683a25ed73fbc4d992997", byteCount: 585535),
         NSV3BackgroundInfo(id: "eyesbanner", label: "Mirada", fileId: "fil_ed0485fe", sha256: "21ff902307a383fb85d142d9259409e909ab07f1483e8ed076844d4433a23e39", byteCount: 748774),
@@ -1257,18 +1255,6 @@ enum NSV3Backgrounds {
         NSV3BackgroundInfo(id: "Banner8", label: "Árbol blanco II", fileId: "fil_bf3d4369", sha256: "bcf854365d936cc92d534f4c0addc3d47cae7f7da54683a25ed73fbc4d992997", byteCount: 585535),
         NSV3BackgroundInfo(id: "Banner9", label: "Lágrimas blancas", fileId: "fil_e3af0e69", sha256: "37b9717e1605f71168e74c7c2414b0a77ce9bc6353c43d4250f1c0cb4f427b9e", byteCount: 1022366)
     ]
-
-    /// Catálogo publicado en Zyron. Si aún no se ha descargado o el manifiesto
-    /// no es válido, se conserva la lista incluida en la app.
-    static var entries: [NSV3BackgroundInfo] {
-        guard let raw = UserDefaults.standard.string(forKey: catalogKey),
-              let data = raw.data(using: .utf8),
-              let manifest = try? JSONDecoder().decode(NSV3BackgroundManifest.self, from: data),
-              !manifest.backgrounds.isEmpty else {
-            return fallbackEntries
-        }
-        return manifest.backgrounds
-    }
 
     static func directoryURL() -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
@@ -1312,23 +1298,6 @@ enum NSV3Backgrounds {
         return target
     }
 
-    @MainActor
-    static func refreshCatalog(session: NSV3Session?) async {
-        guard let session else { return }
-        do {
-            let raw = try await NSV3Client.fetchVariable(name: "nsv3_backgrounds_manifest", session: session)
-            guard let data = raw.data(using: .utf8),
-                  let manifest = try? JSONDecoder().decode(NSV3BackgroundManifest.self, from: data),
-                  !manifest.backgrounds.isEmpty else { return }
-            UserDefaults.standard.set(raw, forKey: catalogKey)
-            UserDefaults.standard.set(
-                Date().timeIntervalSince1970,
-                forKey: "nsv3.backgroundCatalogRevision"
-            )
-        } catch {
-            // Se conserva el catálogo anterior; el fondo elegido sigue funcionando.
-        }
-    }
 }
 
 enum NSV3Banners {
@@ -1339,7 +1308,7 @@ enum NSV3Banners {
               let data = raw.data(using: .utf8),
               let manifest = try? JSONDecoder().decode(NSV3BannerManifest.self, from: data),
               !manifest.banners.isEmpty else {
-            return NSV3Backgrounds.entries
+            return NSV3Backgrounds.fallbackEntries
         }
         return manifest.banners
     }
@@ -1363,6 +1332,38 @@ enum NSV3Banners {
             )
         } catch {
             // Si el manifiesto de banners falla se usan los fondos animados.
+        }
+    }
+}
+
+/// Catálogo propio de fondos de la app. Está separado de los banners: los GIF
+/// de `nsv3_banners_manifest` nunca se ofrecen como fondo.
+enum NSV3AppBackgrounds {
+    private static let catalogKey = "nsv3.catalog.appBackgrounds.raw"
+
+    static var entries: [NSV3BackgroundInfo] {
+        guard let raw = UserDefaults.standard.string(forKey: catalogKey),
+              let data = raw.data(using: .utf8),
+              let manifest = try? JSONDecoder().decode(NSV3BackgroundManifest.self, from: data) else {
+            return []
+        }
+        return manifest.backgrounds
+    }
+
+    @MainActor
+    static func refreshCatalog(session: NSV3Session?) async {
+        guard let session else { return }
+        do {
+            let raw = try await NSV3Client.fetchVariable(name: "nsv3_app_backgrounds_manifest", session: session)
+            guard let data = raw.data(using: .utf8),
+                  (try? JSONDecoder().decode(NSV3BackgroundManifest.self, from: data)) != nil else { return }
+            UserDefaults.standard.set(raw, forKey: catalogKey)
+            UserDefaults.standard.set(
+                Date().timeIntervalSince1970,
+                forKey: "nsv3.backgroundCatalogRevision"
+            )
+        } catch {
+            // Se conserva el catálogo anterior.
         }
     }
 }
