@@ -1668,7 +1668,7 @@ struct NSV3RootView: View {
                             NSV3GameRequiredView(accent: accent) { showGamePicker = true }
                         }
                     case .community:
-                        NSV3CommunityView(section: $communitySection, accent: accent)
+                        NSV3CommunityView(accent: accent, section: $communitySection)
                     case .compatibility:
                         NSV3CompatibilityView(accent: accent)
                     case .settings:
