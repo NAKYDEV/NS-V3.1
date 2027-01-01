@@ -1,0 +1,231 @@
+workflows:
+  nsv3-unsigned:
+    name: NS V3 unsigned IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 16.4
+      vars:
+        XCODE_PROJECT: ThreeOneOSSix.xcodeproj
+        APP_SCHEME: "3106"
+    scripts:
+      - name: Import NS V3 source package
+        script: |
+          set -euo pipefail
+          if [ -f source.zip ]; then
+            rm -rf _nsv3_source
+            unzip -q source.zip -d _nsv3_source
+            rm -rf _nsv3_source/.github
+            cp -R _nsv3_source/. .
+            rm -rf _nsv3_source
+          fi
+          echo "Source version lines:"
+          grep -n 'static let version =' ThreeOneOSSix/NSV3RootView.swift | head -1
+          grep -q 'static let version = "3.57"' ThreeOneOSSix/NSV3RootView.swift
+      - name: Show Xcode and scheme
+        script: |
+          xcodebuild -version
+          xcodebuild -list -project "$XCODE_PROJECT"
+      - name: Policy tests
+        script: |
+          bash Tests/run_policy_tests.sh
+      - name: Build unsigned app
+        script: |
+          set -euo pipefail
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$APP_SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath "$CM_BUILD_DIR/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          APP="$CM_BUILD_DIR/build/DerivedData/Build/Products/Release-iphoneos/3106.app"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          rm -rf Payload "NSV3-${VERSION}-unsigned.ipa"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "NSV3-${VERSION}-unsigned.ipa" Payload
+          shasum -a 256 "NSV3-${VERSION}-unsigned.ipa"
+          echo "Packaged NSV3-${VERSION}-unsigned.ipa (build ${BUILD})"
+    artifacts:
+      - NSV3-*-unsigned.ipa
+
+  nsv3-gbox-unsigned:
+    name: NS V3 GBOX unsigned IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 16.4
+      vars:
+        XCODE_PROJECT: ThreeOneOSSix.xcodeproj
+        APP_SCHEME: "3106"
+        VARIANT_BUNDLE_ID: app.turnip5273.plum7415
+    scripts:
+      - name: Import NS V3 source package
+        script: |
+          set -euo pipefail
+          if [ -f source.zip ]; then
+            rm -rf _nsv3_source
+            unzip -q source.zip -d _nsv3_source
+            rm -rf _nsv3_source/.github
+            cp -R _nsv3_source/. .
+            rm -rf _nsv3_source
+          fi
+          echo "Source version lines:"
+          grep -n 'static let version =' ThreeOneOSSix/NSV3RootView.swift | head -1
+          grep -q 'static let version = "3.57"' ThreeOneOSSix/NSV3RootView.swift
+      - name: Apply GBOX bundle identifier
+        script: |
+          set -euo pipefail
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${VARIANT_BUNDLE_ID}" ThreeOneOSSix/Info.plist
+          python3 - <<'PY'
+          from pathlib import Path
+          target = "app.turnip5273.plum7415"
+          project = Path("ThreeOneOSSix.xcodeproj/project.pbxproj")
+          text = project.read_text()
+          old = "PRODUCT_BUNDLE_IDENTIFIER = com.qingtang.3106;"
+          new = f"PRODUCT_BUNDLE_IDENTIFIER = {target};"
+          assert old in text, "bundle identifier setting missing"
+          project.write_text(text.replace(old, new))
+          for rel in [
+              "ThreeOneOSSix/helpers/CleanerSafetyPolicy.swift",
+              "ThreeOneOSSix/helpers/AppSaveBackupService.swift",
+          ]:
+              path = Path(rel)
+              source = path.read_text()
+              anchor = '"com.qingtang.3106",'
+              assert anchor in source, rel
+              if f'"{target}",' not in source:
+                  source = source.replace(
+                      anchor,
+                      anchor + f'\n        "{target}",',
+                      1,
+                  )
+                  path.write_text(source)
+          print("GBOX bundle identifier applied")
+          PY
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ThreeOneOSSix/Info.plist
+          grep -n 'PRODUCT_BUNDLE_IDENTIFIER' ThreeOneOSSix.xcodeproj/project.pbxproj
+          grep -q 'PRODUCT_BUNDLE_IDENTIFIER = app.turnip5273.plum7415;' ThreeOneOSSix.xcodeproj/project.pbxproj
+          grep -q 'app.turnip5273.plum7415' ThreeOneOSSix/helpers/CleanerSafetyPolicy.swift
+          grep -q 'app.turnip5273.plum7415' ThreeOneOSSix/helpers/AppSaveBackupService.swift
+      - name: Show Xcode and scheme
+        script: |
+          xcodebuild -version
+          xcodebuild -list -project "$XCODE_PROJECT"
+      - name: Policy tests
+        script: |
+          bash Tests/run_policy_tests.sh
+      - name: Build unsigned app
+        script: |
+          set -euo pipefail
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$APP_SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath "$CM_BUILD_DIR/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          APP="$CM_BUILD_DIR/build/DerivedData/Build/Products/Release-iphoneos/3106.app"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          rm -rf Payload "NSV3-${VERSION}-unsigned.ipa"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "NSV3-${VERSION}-unsigned.ipa" Payload
+          shasum -a 256 "NSV3-${VERSION}-unsigned.ipa"
+          echo "Packaged NSV3-${VERSION}-unsigned.ipa (build ${BUILD})"
+    artifacts:
+      - NSV3-*-unsigned.ipa
+
+  nsv3-texter-unsigned:
+    name: NS V3 TEXTER unsigned IPA
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 16.4
+      vars:
+        XCODE_PROJECT: ThreeOneOSSix.xcodeproj
+        APP_SCHEME: "3106"
+        VARIANT_BUNDLE_ID: com.mqdks.t7lq
+    scripts:
+      - name: Import NS V3 source package
+        script: |
+          set -euo pipefail
+          if [ -f source.zip ]; then
+            rm -rf _nsv3_source
+            unzip -q source.zip -d _nsv3_source
+            rm -rf _nsv3_source/.github
+            cp -R _nsv3_source/. .
+            rm -rf _nsv3_source
+          fi
+          echo "Source version lines:"
+          grep -n 'static let version =' ThreeOneOSSix/NSV3RootView.swift | head -1
+          grep -q 'static let version = "3.57"' ThreeOneOSSix/NSV3RootView.swift
+      - name: Apply TEXTER bundle identifier
+        script: |
+          set -euo pipefail
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${VARIANT_BUNDLE_ID}" ThreeOneOSSix/Info.plist
+          python3 - <<'PY'
+          from pathlib import Path
+          target = "com.mqdks.t7lq"
+          project = Path("ThreeOneOSSix.xcodeproj/project.pbxproj")
+          text = project.read_text()
+          old = "PRODUCT_BUNDLE_IDENTIFIER = com.qingtang.3106;"
+          new = f"PRODUCT_BUNDLE_IDENTIFIER = {target};"
+          assert old in text, "bundle identifier setting missing"
+          project.write_text(text.replace(old, new))
+          for rel in [
+              "ThreeOneOSSix/helpers/CleanerSafetyPolicy.swift",
+              "ThreeOneOSSix/helpers/AppSaveBackupService.swift",
+          ]:
+              path = Path(rel)
+              source = path.read_text()
+              anchor = '"com.qingtang.3106",'
+              assert anchor in source, rel
+              if f'"{target}",' not in source:
+                  source = source.replace(
+                      anchor,
+                      anchor + f'\n        "{target}",',
+                      1,
+                  )
+                  path.write_text(source)
+          print("TEXTER bundle identifier applied")
+          PY
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ThreeOneOSSix/Info.plist
+          grep -n 'PRODUCT_BUNDLE_IDENTIFIER' ThreeOneOSSix.xcodeproj/project.pbxproj
+          grep -q 'PRODUCT_BUNDLE_IDENTIFIER = com.mqdks.t7lq;' ThreeOneOSSix.xcodeproj/project.pbxproj
+          grep -q 'com.mqdks.t7lq' ThreeOneOSSix/helpers/CleanerSafetyPolicy.swift
+          grep -q 'com.mqdks.t7lq' ThreeOneOSSix/helpers/AppSaveBackupService.swift
+      - name: Show Xcode and scheme
+        script: |
+          xcodebuild -version
+          xcodebuild -list -project "$XCODE_PROJECT"
+      - name: Policy tests
+        script: |
+          bash Tests/run_policy_tests.sh
+      - name: Build unsigned app
+        script: |
+          set -euo pipefail
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$APP_SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath "$CM_BUILD_DIR/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          APP="$CM_BUILD_DIR/build/DerivedData/Build/Products/Release-iphoneos/3106.app"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist")
+          rm -rf Payload "NSV3-${VERSION}-unsigned.ipa"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "NSV3-${VERSION}-unsigned.ipa" Payload
+          shasum -a 256 "NSV3-${VERSION}-unsigned.ipa"
+          echo "Packaged NSV3-${VERSION}-unsigned.ipa (build ${BUILD})"
+    artifacts:
+      - NSV3-*-unsigned.ipa
