@@ -981,6 +981,8 @@ final class NSV3DiscordAuth: ObservableObject {
     @Published private(set) var profile: NSV3DiscordProfile?
     @Published private(set) var isBusy = false
     @Published var errorMessage: String?
+    private var isAutoSyncing = false
+    private var lastAutoSyncAt: Date?
 
     var isVerified: Bool { profile?.id == ownerDiscordID }
 
@@ -1124,7 +1126,12 @@ final class NSV3DiscordAuth: ObservableObject {
             if let avatarURL = profile.avatarURL {
                 let result = try? await URLSession.shared.data(from: avatarURL)
                 if let imageData = result?.0, !imageData.isEmpty {
-                    try? NSV3ProfileStore.saveAvatar(imageData)
+                    do {
+                        try NSV3ProfileStore.saveAvatar(imageData)
+                        NSV3ProfileStore.markAvatarFromDiscord(tag: avatarTag(profile))
+                    } catch {
+                        // Keep the current avatar if the new one cannot be written.
+                    }
                     UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetX")
                     UserDefaults.standard.set(0, forKey: "nsv3.avatar.offsetY")
                     UserDefaults.standard.set(1.0, forKey: "nsv3.avatar.zoom")
@@ -1192,6 +1199,108 @@ final class NSV3DiscordAuth: ObservableObject {
         UserDefaults.standard.set(false, forKey: "nsv3.discord.verified")
     }
 
+    private func avatarTag(_ profile: NSV3DiscordProfile) -> String {
+        profile.avatar.isEmpty ? "default-\(profile.id)" : profile.avatar
+    }
+
+    private func bannerTag(_ profile: NSV3DiscordProfile) -> String {
+        profile.banner ?? ""
+    }
+
+    private func matchesDiscordAsset(local: Data?, remoteURL: URL?) async -> Bool {
+        guard let local, !local.isEmpty, let remoteURL else { return false }
+        guard let (data, response) = try? await URLSession.shared.data(from: remoteURL),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              !data.isEmpty else { return false }
+        return data == local
+    }
+
+    /// Refreshes the linked Discord profile when the app becomes active. Only
+    /// photos and banners that came from Discord are replaced, so a manually
+    /// chosen image stays untouched.
+    @discardableResult
+    func syncDiscordMediaAutomatically() async -> Bool {
+        guard !isAutoSyncing else { return false }
+        guard let token = UserDefaults.standard.string(forKey: tokenKey), !token.isEmpty else {
+            return false
+        }
+        if let lastAutoSyncAt, Date().timeIntervalSince(lastAutoSyncAt) < 15 {
+            return false
+        }
+        isAutoSyncing = true
+        lastAutoSyncAt = Date()
+        defer { isAutoSyncing = false }
+        let defaults = UserDefaults.standard
+
+        // One-time adoption for installations that already used the Discord
+        // buttons before source tracking existed. Byte-identical local assets
+        // (including animated GIF banners) can be recognized safely.
+        if let previous = profile {
+            if defaults.string(forKey: NSV3ProfileStore.discordAvatarSourceKey) == nil,
+               await matchesDiscordAsset(
+                   local: NSV3ProfileStore.avatarData(),
+                   remoteURL: previous.avatarURL
+               ) {
+                NSV3ProfileStore.markAvatarFromDiscord(tag: avatarTag(previous))
+            }
+            if defaults.string(forKey: NSV3ProfileStore.discordBannerSourceKey) == nil,
+               await matchesDiscordAsset(
+                   local: NSV3ProfileStore.bannerAnimatedData() ?? NSV3ProfileStore.bannerData(),
+                   remoteURL: previous.bannerURL
+               ) {
+                NSV3ProfileStore.markBannerFromDiscord(tag: bannerTag(previous))
+            }
+        }
+
+        guard let fresh = await refreshProfileFromDiscord() else { return false }
+        var changed = false
+
+        if defaults.string(forKey: NSV3ProfileStore.discordAvatarSourceKey) == "discord" {
+            let applied = defaults.string(forKey: NSV3ProfileStore.discordAvatarAppliedKey) ?? ""
+            let current = avatarTag(fresh)
+            if current != applied || NSV3ProfileStore.avatarData() == nil,
+               let url = fresh.avatarURL,
+               let (data, response) = try? await URLSession.shared.data(from: url),
+               (response as? HTTPURLResponse)?.statusCode == 200,
+               !data.isEmpty,
+               UIImage(data: data) != nil {
+                do {
+                    try NSV3ProfileStore.saveAvatar(data)
+                    NSV3ProfileStore.markAvatarFromDiscord(tag: current)
+                    changed = true
+                } catch {
+                    // Keep the current photo and try again on the next launch.
+                }
+            }
+        }
+
+        if defaults.string(forKey: NSV3ProfileStore.discordBannerSourceKey) == "discord" {
+            let applied = defaults.string(forKey: NSV3ProfileStore.discordBannerAppliedKey) ?? ""
+            let current = bannerTag(fresh)
+            if fresh.bannerURL == nil {
+                if !applied.isEmpty || NSV3ProfileStore.hasBanner() {
+                    NSV3ProfileStore.resetBanner()
+                    NSV3ProfileStore.markBannerFromDiscord(tag: current)
+                    changed = true
+                }
+            } else if current != applied || !NSV3ProfileStore.hasBanner(),
+                      let url = fresh.bannerURL,
+                      let (data, response) = try? await URLSession.shared.data(from: url),
+                      (response as? HTTPURLResponse)?.statusCode == 200,
+                      !data.isEmpty,
+                      UIImage(data: data) != nil {
+                do {
+                    try NSV3ProfileStore.saveBanner(data)
+                    NSV3ProfileStore.markBannerFromDiscord(tag: current)
+                    changed = true
+                } catch {
+                    // Keep the current banner and try again on the next launch.
+                }
+            }
+        }
+        return changed
+    }
+
     /// Re-downloads the connected account's Discord avatar and stores it as
     /// the full, uncropped profile picture. Useful when an older build kept a
     /// zoomed login/avatar image or when the CDN avatar changed after linking.
@@ -1212,6 +1321,7 @@ final class NSV3DiscordAuth: ObservableObject {
                 return false
             }
             try NSV3ProfileStore.saveAvatar(data)
+            NSV3ProfileStore.markAvatarFromDiscord(tag: avatarTag(activeProfile))
             errorMessage = nil
             return true
         } catch {
@@ -1240,6 +1350,7 @@ final class NSV3DiscordAuth: ObservableObject {
                 return false
             }
             try NSV3ProfileStore.saveBanner(data)
+            NSV3ProfileStore.markBannerFromDiscord(tag: bannerTag(activeProfile))
             errorMessage = nil
             return true
         } catch {

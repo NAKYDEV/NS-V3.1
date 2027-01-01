@@ -26,6 +26,8 @@ struct NSV3CommunityRemoteProfile: Codable {
     let bubbleTheme: String?
     let bubbleGlass: Double?
     let bubbleGlow: Bool?
+    let bubbleStyle: String?
+    let verified: Bool?
     let createdAt: String
 }
 
@@ -55,6 +57,42 @@ struct NSV3CommunityRemoteMessage: Codable {
     let body: String
     let createdAt: String
     let clientNonce: String?
+    let attachments: [NSV3CommunityRemoteAttachment]?
+    let ideaStatus: String?
+    let likesCount: Int?
+    let likedByMe: Bool?
+    let replyTo: String?
+}
+
+struct NSV3CommunityRemoteAttachment: Codable, Identifiable {
+    let id: String
+    let kind: String
+    let url: String?
+    let name: String
+    let mime: String
+    let bytes: Int
+    let width: Int?
+    let height: Int?
+}
+
+struct NSV3CommunityChatTicketResponse: Decodable {
+    let ok: Bool
+    let kind: String
+    let path: String
+    let uploadURL: String
+    let fileName: String
+    let contentType: String
+}
+
+struct NSV3CommunityIdeaLikeResponse: Decodable {
+    let ok: Bool
+    let liked: Bool
+    let likesCount: Int
+}
+
+struct NSV3CommunityIdeaStatusResponse: Decodable {
+    let ok: Bool
+    let status: String
 }
 
 struct NSV3CommunityRemoteProgress: Codable {
@@ -112,16 +150,21 @@ enum NSV3CommunityAPI {
         session: NSV3Session,
         channelID: String,
         message: String,
-        clientNonce: String
+        clientNonce: String,
+        attachments: [[String: Any]] = [],
+        replyTo: String? = nil
     ) async throws -> NSV3CommunitySendMessageResponse {
-        try await perform(
+        var extra: [String: Any] = [
+            "channelId": channelID,
+            "message": message,
+            "clientNonce": clientNonce
+        ]
+        if !attachments.isEmpty { extra["attachments"] = attachments }
+        if let replyTo, !replyTo.isEmpty { extra["replyTo"] = replyTo }
+        return try await perform(
             action: "send_message",
             session: session,
-            extra: [
-                "channelId": channelID,
-                "message": message,
-                "clientNonce": clientNonce
-            ]
+            extra: extra
         )
     }
 
@@ -150,7 +193,8 @@ enum NSV3CommunityAPI {
         bannerOffsetY: Double? = nil,
         bubbleTheme: String? = nil,
         bubbleGlass: Double? = nil,
-        bubbleGlow: Bool? = nil
+        bubbleGlow: Bool? = nil,
+        bubbleStyle: String? = nil
     ) async throws -> NSV3CommunityProfileResponse {
         var extra: [String: Any] = [:]
         if let displayName { extra["displayName"] = displayName }
@@ -165,6 +209,7 @@ enum NSV3CommunityAPI {
         if let bubbleTheme { extra["bubbleTheme"] = bubbleTheme }
         if let bubbleGlass { extra["bubbleGlass"] = bubbleGlass }
         if let bubbleGlow { extra["bubbleGlow"] = bubbleGlow }
+        if let bubbleStyle { extra["bubbleStyle"] = bubbleStyle }
         return try await perform(action: "update_profile", session: session, extra: extra)
     }
 
@@ -229,6 +274,86 @@ enum NSV3CommunityAPI {
             if let bannerOffsetY { extra["bannerOffsetY"] = bannerOffsetY }
         }
         return try await perform(action: "commit_media", session: session, extra: extra)
+    }
+
+    static func toggleIdeaLike(
+        session: NSV3Session,
+        messageID: String
+    ) async throws -> NSV3CommunityIdeaLikeResponse {
+        try await perform(
+            action: "toggle_idea_like",
+            session: session,
+            extra: ["messageId": messageID]
+        )
+    }
+
+    static func setIdeaStatus(
+        session: NSV3Session,
+        messageID: String,
+        status: String
+    ) async throws -> NSV3CommunityIdeaStatusResponse {
+        try await perform(
+            action: "set_idea_status",
+            session: session,
+            extra: ["messageId": messageID, "status": status]
+        )
+    }
+
+    static func uploadChatAttachment(
+        session: NSV3Session,
+        kind: String,
+        fileName: String,
+        contentType: String,
+        bytes: Data,
+        width: Int? = nil,
+        height: Int? = nil
+    ) async throws -> [String: Any] {
+        let ticket: NSV3CommunityChatTicketResponse = try await perform(
+            action: "chat_upload_url",
+            session: session,
+            extra: [
+                "kind": kind,
+                "fileName": fileName,
+                "contentType": contentType,
+                "bytes": bytes.count
+            ]
+        )
+        guard let url = URL(string: ticket.uploadURL) else {
+            throw NSV3CommunityAPIError(
+                code: "invalid_upload_url",
+                message: NSV3CommunityText.s(
+                    "No se pudo preparar la subida del archivo.",
+                    "The file upload could not be prepared."
+                )
+            )
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.timeoutInterval = 60
+        request.setValue(ticket.contentType, forHTTPHeaderField: "Content-Type")
+        request.setValue("false", forHTTPHeaderField: "x-upsert")
+        request.httpBody = bytes
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            throw NSV3CommunityAPIError(
+                code: "attachment_upload_failed",
+                message: NSV3CommunityText.s(
+                    "No se pudo subir el archivo.",
+                    "The file could not be uploaded."
+                )
+            )
+        }
+        var attachment: [String: Any] = [
+            "kind": ticket.kind,
+            "path": ticket.path,
+            "fileName": ticket.fileName,
+            "contentType": ticket.contentType,
+            "bytes": bytes.count
+        ]
+        if let width, width > 0 { attachment["width"] = width }
+        if let height, height > 0 { attachment["height"] = height }
+        return attachment
     }
 
     static func reportMessage(

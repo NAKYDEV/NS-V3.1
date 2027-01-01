@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import UniformTypeIdentifiers
 
 // MARK: - Kit / Comunidad language
 //
@@ -459,6 +460,7 @@ struct NSV3ProfileBannerEditorSheet: View {
                         if hasBanner {
                             Button {
                                 NSV3ProfileStore.resetBanner()
+                                NSV3ProfileStore.markBannerManual()
                                 assetID = ""
                                 bannerZoom = 1
                                 bannerOffsetX = 0
@@ -518,6 +520,7 @@ struct NSV3ProfileBannerEditorSheet: View {
                 }
                 do {
                     try NSV3ProfileStore.saveBanner(data)
+                    NSV3ProfileStore.markBannerManual()
                     assetID = ""
                     bannerZoom = 1
                     bannerOffsetX = 0
@@ -821,6 +824,7 @@ struct NSV3ProfileBannerEditorSheet: View {
         do {
             _ = try await NSV3Backgrounds.download(banner, session: session)
             assetID = banner.id
+            NSV3ProfileStore.markBannerManual()
             UserDefaults.standard.removeObject(forKey: "nsv3.profileBanner.userCleared")
             bannerZoom = 1
             bannerOffsetX = 0
@@ -1349,6 +1353,7 @@ struct NSV3CommunityMember: Identifiable {
     var bannerOffsetX: Double = 0
     var bannerOffsetY: Double = 0
     var bubbleAppearance: NSV3BubbleAppearance = .standard
+    var verified: Bool = false
 
     var initials: String {
         let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
@@ -1394,6 +1399,50 @@ enum NSV3CommunityChannel: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+struct NSV3CommunityAttachment: Identifiable, Equatable {
+    let id: String
+    let kind: String
+    let url: String?
+    let name: String
+    let mime: String
+    let bytes: Int
+    let width: Int?
+    let height: Int?
+
+    var isPhoto: Bool { kind == "photo" }
+}
+
+struct NSV3PendingAttachment: Identifiable, Equatable {
+    let id: UUID
+    let kind: String
+    let data: Data
+    let fileName: String
+    let contentType: String
+    let width: Int?
+    let height: Int?
+
+    init(
+        id: UUID = UUID(),
+        kind: String,
+        data: Data,
+        fileName: String,
+        contentType: String,
+        width: Int? = nil,
+        height: Int? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.data = data
+        self.fileName = fileName
+        self.contentType = contentType
+        self.width = width
+        self.height = height
+    }
+
+    var isPhoto: Bool { kind == "photo" }
+    var image: UIImage? { UIImage(data: data) }
+}
+
 struct NSV3CommunityMessage: Identifiable, Equatable {
     let id: UUID
     let channel: NSV3CommunityChannel
@@ -1401,6 +1450,11 @@ struct NSV3CommunityMessage: Identifiable, Equatable {
     let time: String
     let text: String
     let fallbackName: String?
+    var attachments: [NSV3CommunityAttachment]
+    var ideaStatus: String
+    var likesCount: Int
+    var likedByMe: Bool
+    let replyTo: String?
 
     init(
         id: UUID = UUID(),
@@ -1408,7 +1462,12 @@ struct NSV3CommunityMessage: Identifiable, Equatable {
         memberID: String,
         time: String,
         text: String,
-        fallbackName: String? = nil
+        fallbackName: String? = nil,
+        attachments: [NSV3CommunityAttachment] = [],
+        ideaStatus: String = "open",
+        likesCount: Int = 0,
+        likedByMe: Bool = false,
+        replyTo: String? = nil
     ) {
         self.id = id
         self.channel = channel
@@ -1416,6 +1475,11 @@ struct NSV3CommunityMessage: Identifiable, Equatable {
         self.time = time
         self.text = text
         self.fallbackName = fallbackName
+        self.attachments = attachments
+        self.ideaStatus = ideaStatus
+        self.likesCount = likesCount
+        self.likedByMe = likedByMe
+        self.replyTo = replyTo
     }
 }
 
@@ -1541,6 +1605,8 @@ final class NSV3CommunityModel: ObservableObject {
     @Published var members: [String: NSV3CommunityMember] = [:]
     @Published var chatChannel: NSV3CommunityChannel = .general
     @Published var chatDraft = ""
+    @Published var pendingAttachments: [NSV3PendingAttachment] = []
+    @Published var replyTarget: NSV3CommunityMessage?
     @Published var featuredIndex = 0
     @Published var kitCategory: NSV3KitCategory = .all
     @Published var kitSearch = ""
@@ -1565,6 +1631,7 @@ final class NSV3CommunityModel: ObservableObject {
     private var lastCacheSignature: String?
 
     var ownRole: String { ownProfile?.role ?? "member" }
+    var ownVerified: Bool { ownProfile?.verified ?? false }
     var ownDisplayName: String { ownProfile?.displayName ?? NSV3CommunityText.s("Miembro NS V3", "NS V3 member") }
     var ownUsername: String { ownProfile?.username ?? "" }
     var ownMessagesCount: Int { ownProfile?.messagesCount ?? 0 }
@@ -1618,7 +1685,8 @@ final class NSV3CommunityModel: ObservableObject {
 
     func sendMessage(session: NSV3Session?) async {
         let text = chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending else { return }
+        let attachments = chatChannel == .ideas ? [] : pendingAttachments
+        guard (!text.isEmpty || !attachments.isEmpty), !isSending else { return }
         if chatChannel.isReadOnly && !canWriteReadOnlyChannels { return }
         guard let session else {
             sendError = NSV3CommunityText.s(
@@ -1628,42 +1696,108 @@ final class NSV3CommunityModel: ObservableObject {
             return
         }
         let channel = chatChannel
-        let temporaryID = UUID()
-        messages.append(
-            NSV3CommunityMessage(
-                id: temporaryID,
-                channel: channel,
-                memberID: "me",
-                time: NSV3CommunityText.s("Ahora", "Now"),
-                text: text
-            )
-        )
-        if chatChannel == channel {
-            chatDraft = ""
-        }
+        let replyTo = channel == .help ? replyTarget?.id.uuidString : nil
+        var temporaryID: UUID?
         isSending = true
         sendError = nil
         defer { isSending = false }
         do {
+            var uploaded: [[String: Any]] = []
+            for attachment in attachments {
+                let ticket = try await NSV3CommunityAPI.uploadChatAttachment(
+                    session: session,
+                    kind: attachment.kind,
+                    fileName: attachment.fileName,
+                    contentType: attachment.contentType,
+                    bytes: attachment.data,
+                    width: attachment.width,
+                    height: attachment.height
+                )
+                uploaded.append(ticket)
+            }
+            let optimisticID = UUID()
+            temporaryID = optimisticID
+            let optimisticAttachments = attachments.map { attachment in
+                NSV3CommunityAttachment(
+                    id: attachment.id.uuidString,
+                    kind: attachment.kind,
+                    url: nil,
+                    name: attachment.fileName,
+                    mime: attachment.contentType,
+                    bytes: attachment.data.count,
+                    width: attachment.width,
+                    height: attachment.height
+                )
+            }
+            messages.append(
+                NSV3CommunityMessage(
+                    id: optimisticID,
+                    channel: channel,
+                    memberID: "me",
+                    time: NSV3CommunityText.s("Ahora", "Now"),
+                    text: text,
+                    attachments: optimisticAttachments,
+                    replyTo: replyTo
+                )
+            )
+            if chatChannel == channel {
+                chatDraft = ""
+            }
             let response = try await NSV3CommunityAPI.sendMessage(
                 session: session,
                 channelID: channel.rawValue,
                 message: text,
-                clientNonce: UUID().uuidString.lowercased()
+                clientNonce: UUID().uuidString.lowercased(),
+                attachments: uploaded,
+                replyTo: replyTo
             )
             let mapped = mapMessage(response.message)
-            messages.removeAll { $0.id == temporaryID }
+            messages.removeAll { $0.id == optimisticID }
             if !messages.contains(where: { $0.id == mapped.id }) {
                 messages.append(mapped)
             }
+            pendingAttachments = []
+            replyTarget = nil
             isConnected = true
             connectionError = nil
         } catch {
-            messages.removeAll { $0.id == temporaryID }
+            if let temporaryID {
+                messages.removeAll { $0.id == temporaryID }
+            }
             if chatChannel == channel,
                chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 chatDraft = text
             }
+            sendError = friendlyMessage(error)
+        }
+    }
+
+    func toggleIdeaLike(messageID: UUID, session: NSV3Session?) async {
+        guard let session, let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        do {
+            let response = try await NSV3CommunityAPI.toggleIdeaLike(
+                session: session,
+                messageID: messageID.uuidString
+            )
+            guard index < messages.count, messages[index].id == messageID else { return }
+            messages[index].likedByMe = response.liked
+            messages[index].likesCount = response.likesCount
+        } catch {
+            sendError = friendlyMessage(error)
+        }
+    }
+
+    func setIdeaStatus(messageID: UUID, status: String, session: NSV3Session?) async {
+        guard let session, let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        do {
+            let response = try await NSV3CommunityAPI.setIdeaStatus(
+                session: session,
+                messageID: messageID.uuidString,
+                status: status
+            )
+            guard index < messages.count, messages[index].id == messageID else { return }
+            messages[index].ideaStatus = response.status
+        } catch {
             sendError = friendlyMessage(error)
         }
     }
@@ -1818,15 +1952,19 @@ final class NSV3CommunityModel: ObservableObject {
             let theme = defaults.string(forKey: "nsv3.community.bubbleTheme") ?? "mint"
             let glass = min(max(storedDouble("nsv3.community.bubbleGlass", defaultValue: 0.56), 0.20), 0.78)
             let glow = storedBool("nsv3.community.bubbleGlow", defaultValue: true)
+            let style = defaults.string(forKey: "nsv3.community.bubbleStyle") ?? "glass"
             let remoteTheme = remote.bubbleTheme ?? "mint"
             let remoteGlass = remote.bubbleGlass ?? 0.56
             let remoteGlow = remote.bubbleGlow ?? true
-            if remoteTheme != theme || abs(remoteGlass - glass) > 0.001 || remoteGlow != glow {
+            let remoteStyle = remote.bubbleStyle ?? "glass"
+            if remoteTheme != theme || abs(remoteGlass - glass) > 0.001
+                || remoteGlow != glow || remoteStyle != style {
                 if let response = try? await NSV3CommunityAPI.updateProfile(
                     session: session,
                     bubbleTheme: theme,
                     bubbleGlass: glass,
-                    bubbleGlow: glow
+                    bubbleGlow: glow,
+                    bubbleStyle: style
                 ) {
                     applyOwnProfile(response.profile)
                 }
@@ -2020,7 +2158,23 @@ final class NSV3CommunityModel: ObservableObject {
             memberID: memberID,
             time: timeLabel(remote.createdAt),
             text: remote.body,
-            fallbackName: remote.authorName
+            fallbackName: remote.authorName,
+            attachments: (remote.attachments ?? []).map { attachment in
+                NSV3CommunityAttachment(
+                    id: attachment.id,
+                    kind: attachment.kind,
+                    url: attachment.url,
+                    name: attachment.name,
+                    mime: attachment.mime,
+                    bytes: attachment.bytes,
+                    width: attachment.width,
+                    height: attachment.height
+                )
+            },
+            ideaStatus: remote.ideaStatus ?? "open",
+            likesCount: remote.likesCount ?? 0,
+            likedByMe: remote.likedByMe ?? false,
+            replyTo: remote.replyTo
         )
     }
 
@@ -2051,8 +2205,10 @@ final class NSV3CommunityModel: ObservableObject {
             bubbleAppearance: NSV3BubbleAppearance(
                 theme: NSV3BubbleTheme(rawValue: remote.bubbleTheme ?? "") ?? .mint,
                 glass: remote.bubbleGlass ?? 0.56,
-                glowing: remote.bubbleGlow ?? true
-            )
+                glowing: remote.bubbleGlow ?? true,
+                style: NSV3BubbleStyle(rawValue: remote.bubbleStyle ?? "") ?? .glass
+            ),
+            verified: remote.verified ?? false
         )
     }
 
@@ -2062,8 +2218,8 @@ final class NSV3CommunityModel: ObservableObject {
 
     private func roleLabel(_ role: String) -> String {
         switch role {
-        case "founder": return NSV3CommunityText.s("Creador", "Founder")
-        case "moderator": return NSV3CommunityText.s("Moderador", "Moderator")
+        case "founder": return "Dev"
+        case "moderator": return "Admin"
         default: return NSV3CommunityText.s("Miembro", "Member")
         }
     }
@@ -2204,7 +2360,7 @@ enum NSV3CommunityDemo {
         NSV3CommunityMember(
             id: "me",
             name: "Jhona",
-            role: NSV3CommunityText.s("Creador", "Founder"),
+            role: "Dev",
             bio: NSV3CommunityText.s("Construyendo NS V3 y escuchando a la comunidad.", "Building NS V3 and listening to the community."),
             tint: NSV3Theme.activeGreen,
             messages: 128,
@@ -2215,7 +2371,7 @@ enum NSV3CommunityDemo {
         NSV3CommunityMember(
             id: "nova",
             name: "Nova",
-            role: NSV3CommunityText.s("Moderador", "Moderator"),
+            role: "Admin",
             bio: NSV3CommunityText.s("Ayuda, guías y buen ambiente por aquí.", "Help, guides and good vibes around here."),
             tint: Color(red: 0.66, green: 0.49, blue: 1.0),
             messages: 64,
@@ -3285,6 +3441,7 @@ struct NSV3CommunityChatView: View {
     @AppStorage("nsv3.community.bubbleTheme") private var bubbleThemeRaw = NSV3BubbleTheme.mint.rawValue
     @AppStorage("nsv3.community.bubbleGlass") private var bubbleGlass = 0.56
     @AppStorage("nsv3.community.bubbleGlow") private var bubbleGlow = true
+    @AppStorage("nsv3.community.bubbleStyle") private var bubbleStyleRaw = NSV3BubbleStyle.glass.rawValue
     @AppStorage("nsv3.animations") private var appAnimations = true
     @Namespace private var channelSelection
     @ObservedObject var model: NSV3CommunityModel
@@ -3293,6 +3450,10 @@ struct NSV3CommunityChatView: View {
     let onOpenProfile: (String) -> Void
     @State private var showDiagnostics = false
     @FocusState private var composerFocused: Bool
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var showFileImporter = false
+    @State private var attachmentError: String?
+    @State private var downloadingAttachmentID: String?
 
     private var motionEnabled: Bool { appAnimations && !reduceMotion }
 
@@ -3305,7 +3466,8 @@ struct NSV3CommunityChatView: View {
         NSV3BubbleAppearance(
             theme: NSV3BubbleTheme(rawValue: bubbleThemeRaw) ?? .mint,
             glass: bubbleGlass,
-            glowing: bubbleGlow
+            glowing: bubbleGlow,
+            style: NSV3BubbleStyle(rawValue: bubbleStyleRaw) ?? .glass
         )
     }
 
@@ -3324,9 +3486,15 @@ struct NSV3CommunityChatView: View {
 
     private var canSend: Bool {
         let canWriteChannel = !model.chatChannel.isReadOnly || model.canWriteReadOnlyChannels
-        return !model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasContent = !model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (!model.pendingAttachments.isEmpty && model.chatChannel != .ideas)
+        return hasContent
             && !model.isSending
             && canWriteChannel
+    }
+
+    private var canManageIdeas: Bool {
+        model.ownRole == "moderator" || model.ownRole == "founder"
     }
 
     var body: some View {
@@ -3361,6 +3529,9 @@ struct NSV3CommunityChatView: View {
             composerFocused = false
             dismissKeyboard()
             model.sendError = nil
+            model.pendingAttachments = []
+            model.replyTarget = nil
+            attachmentError = nil
         }
         .onAppear {
             composerFocused = false
@@ -3368,6 +3539,16 @@ struct NSV3CommunityChatView: View {
         }
         .sheet(isPresented: $showDiagnostics) {
             NSV3DiagnosticsSheet(accent: accent)
+        }
+        .onChange(of: selectedPhotoItems) { items in
+            loadSelectedPhotos(items)
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            handleFileImport(result)
         }
     }
 
@@ -3385,6 +3566,117 @@ struct NSV3CommunityChatView: View {
         composerFocused = false
         dismissKeyboard()
         Task { await model.sendMessage(session: auth.session) }
+    }
+
+    private func loadSelectedPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        Task { @MainActor in
+            attachmentError = nil
+            for item in items {
+                guard model.pendingAttachments.count < 4 else {
+                    attachmentError = NSV3CommunityText.s(
+                        "Puedes adjuntar como máximo 4 archivos.",
+                        "You can attach up to 4 files."
+                    )
+                    break
+                }
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      let attachment = makePhotoAttachment(data: data) else {
+                    attachmentError = NSV3CommunityText.s(
+                        "No se pudo preparar una de las fotos.",
+                        "One of the photos could not be prepared."
+                    )
+                    continue
+                }
+                model.pendingAttachments.append(attachment)
+            }
+            selectedPhotoItems = []
+        }
+    }
+
+    private func makePhotoAttachment(data: Data) -> NSV3PendingAttachment? {
+        guard let image = UIImage(data: data) else { return nil }
+        let maxSide: CGFloat = 1600
+        let longest = max(image.size.width, image.size.height)
+        guard longest > 0 else { return nil }
+        let scale = min(1, maxSide / longest)
+        let target = CGSize(
+            width: max(1, image.size.width * scale),
+            height: max(1, image.size.height * scale)
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        var quality = 0.86
+        var jpeg: Data?
+        while quality >= 0.42 {
+            if let candidate = rendered.jpegData(compressionQuality: quality),
+               candidate.count <= 10 * 1024 * 1024 {
+                jpeg = candidate
+                break
+            }
+            quality -= 0.08
+        }
+        guard let jpeg else { return nil }
+        return NSV3PendingAttachment(
+            kind: "photo",
+            data: jpeg,
+            fileName: "foto-\(UUID().uuidString.prefix(8)).jpg",
+            contentType: "image/jpeg",
+            width: Int(target.width),
+            height: Int(target.height)
+        )
+    }
+
+    private func handleFileImport(_ result: Result<[URL], Error>) {
+        attachmentError = nil
+        switch result {
+        case .failure:
+            attachmentError = NSV3CommunityText.s(
+                "No se pudo abrir el selector de archivos.",
+                "The file picker could not be opened."
+            )
+        case .success(let urls):
+            for url in urls {
+                guard model.pendingAttachments.count < 4 else {
+                    attachmentError = NSV3CommunityText.s(
+                        "Puedes adjuntar como máximo 4 archivos.",
+                        "You can attach up to 4 files."
+                    )
+                    break
+                }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+                let bytes = values?.fileSize ?? 0
+                guard bytes > 0, bytes <= 20 * 1024 * 1024 else {
+                    attachmentError = NSV3CommunityText.s(
+                        "El archivo «\(url.lastPathComponent)» supera los 20 MB.",
+                        "The file “\(url.lastPathComponent)” exceeds 20 MB."
+                    )
+                    continue
+                }
+                guard let data = try? Data(contentsOf: url) else {
+                    attachmentError = NSV3CommunityText.s(
+                        "No se pudo leer «\(url.lastPathComponent)».",
+                        "“\(url.lastPathComponent)” could not be read."
+                    )
+                    continue
+                }
+                let mime = values?.contentType?.preferredMIMEType ?? "application/octet-stream"
+                model.pendingAttachments.append(
+                    NSV3PendingAttachment(
+                        kind: "file",
+                        data: data,
+                        fileName: url.lastPathComponent,
+                        contentType: mime
+                    )
+                )
+            }
+        }
     }
 
     private var chatHeader: some View {
@@ -3604,10 +3896,17 @@ struct NSV3CommunityChatView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 54)
                 } else if channelMessages.isEmpty {
-                    Text(NSV3CommunityText.s(
-                        "Aún no hay mensajes en este canal. Sé el primero en escribir.",
-                        "There are no messages in this channel yet. Be the first to write."
-                    ))
+                    Text(
+                        model.chatChannel == .help
+                            ? NSV3CommunityText.s(
+                                "¿Necesitas ayuda? Publica tu duda o necesidad y otros podrán responderte.",
+                                "Need help? Post your question or need and others can reply."
+                            )
+                            : NSV3CommunityText.s(
+                                "Aún no hay mensajes en este canal. Sé el primero en escribir.",
+                                "There are no messages in this channel yet. Be the first to write."
+                            )
+                    )
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.46))
                     .multilineTextAlignment(.center)
@@ -3741,6 +4040,74 @@ struct NSV3CommunityChatView: View {
                 .foregroundStyle(.white.opacity(0.95))
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button {
+                    guard !model.isSending else { return }
+                    NSV3Haptics.light()
+                    Task { await model.toggleIdeaLike(messageID: message.id, session: auth.session) }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: message.likedByMe ? "heart.fill" : "heart")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("\(message.likesCount)")
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(message.likedByMe ? Color(red: 1.0, green: 0.45, blue: 0.58) : .white.opacity(0.66))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
+                    .overlay(
+                        Capsule().strokeBorder(
+                            message.likedByMe ? Color(red: 1.0, green: 0.45, blue: 0.58).opacity(0.34) : Color.white.opacity(0.10),
+                            lineWidth: 0.7
+                        )
+                    )
+                }
+                .buttonStyle(NSV3PressStyle())
+                .disabled(model.isSending)
+                .accessibilityLabel(
+                    message.likedByMe
+                        ? NSV3CommunityText.s("Quitar me gusta", "Remove like")
+                        : NSV3CommunityText.s("Me gusta esta idea", "Like this idea")
+                )
+
+                if message.ideaStatus == "in_progress" {
+                    Text(NSV3CommunityText.s("EN PROCESO", "IN PROGRESS"))
+                        .font(.system(size: 8, weight: .heavy))
+                        .tracking(0.7)
+                        .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.42))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(Color(red: 1.0, green: 0.68, blue: 0.26).opacity(0.12)))
+                        .overlay(Capsule().strokeBorder(Color(red: 1.0, green: 0.68, blue: 0.26).opacity(0.30), lineWidth: 0.6))
+                }
+
+                Spacer(minLength: 4)
+
+                if canManageIdeas {
+                    Button {
+                        guard !model.isSending else { return }
+                        NSV3Haptics.light()
+                        let target = message.ideaStatus == "in_progress" ? "open" : "in_progress"
+                        Task { await model.setIdeaStatus(messageID: message.id, status: target, session: auth.session) }
+                    } label: {
+                        Label(
+                            message.ideaStatus == "in_progress"
+                                ? NSV3CommunityText.s("Quitar", "Clear")
+                                : NSV3CommunityText.s("En proceso", "In progress"),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.76))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.white.opacity(0.06)))
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7))
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .disabled(model.isSending)
+                }
+            }
         }
         .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3794,12 +4161,16 @@ struct NSV3CommunityChatView: View {
             let member = model.member(message.memberID)
             let startsGroup = previous?.memberID != message.memberID
             let name = member?.name ?? message.fallbackName ?? "NS V3"
-            let role = member?.role ?? NSV3CommunityText.s("Miembro", "Member")
 
             if mine {
                 HStack(alignment: .bottom, spacing: 7) {
                     Spacer(minLength: 58)
-                    messageBubble(message, mine: true)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        messageBubble(message, mine: true)
+                        if model.chatChannel == .help {
+                            replyButton(for: message)
+                        }
+                    }
                 }
                 .padding(.top, startsGroup ? 7 : 1)
             } else {
@@ -3828,25 +4199,34 @@ struct NSV3CommunityChatView: View {
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundStyle(.white.opacity(0.86))
                                     .lineLimit(1)
-                                if role == NSV3CommunityText.s("Moderador", "Moderator") {
+                                if member?.rawRole == "moderator" {
                                     NSV3CommunityBadge(
-                                        text: NSV3CommunityText.s("MOD", "MOD"),
+                                        text: "ADMIN",
                                         tint: NSV3Theme.activeGreen,
                                         dot: false
                                     )
                                     .scaleEffect(0.80, anchor: .leading)
-                                } else if role == NSV3CommunityText.s("Creador", "Founder") {
+                                } else if member?.rawRole == "founder" {
                                     NSV3CommunityBadge(
-                                        text: NSV3CommunityText.s("CREADOR", "FOUNDER"),
+                                        text: "DEV",
                                         tint: NSV3Theme.warm,
                                         dot: false
                                     )
                                     .scaleEffect(0.80, anchor: .leading)
                                 }
+                                if member?.verified == true {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(Color(red: 0.28, green: 0.72, blue: 1.0))
+                                        .accessibilityLabel(NSV3CommunityText.s("Cuenta verificada", "Verified account"))
+                                }
                             }
                             .padding(.leading, 4)
                         }
                         messageBubble(message, mine: false)
+                        if model.chatChannel == .help {
+                            replyButton(for: message)
+                        }
                     }
                     Spacer(minLength: 44)
                 }
@@ -3900,8 +4280,139 @@ struct NSV3CommunityChatView: View {
             text: message.text,
             time: message.time,
             mine: mine,
-            appearance: appearance
+            appearance: appearance,
+            badge: helpBadge(for: message),
+            reply: replyPreview(of: message),
+            attachments: message.attachments,
+            downloadingAttachmentID: downloadingAttachmentID,
+            onAttachmentTap: { attachment in
+                openAttachment(attachment)
+            }
         )
+    }
+
+    private func helpBadge(for message: NSV3CommunityMessage) -> String? {
+        guard model.chatChannel == .help, message.memberID != "system" else { return nil }
+        return message.replyTo == nil
+            ? NSV3CommunityText.s("🆘 AYUDA", "🆘 HELP")
+            : NSV3CommunityText.s("↳ RESPUESTA", "↳ REPLY")
+    }
+
+    private func replyPreview(of message: NSV3CommunityMessage) -> NSV3ChatReplyPreview? {
+        guard let raw = message.replyTo, !raw.isEmpty else { return nil }
+        guard let id = UUID(uuidString: raw),
+              let parent = model.messages.first(where: { $0.id == id }) else {
+            return NSV3ChatReplyPreview(
+                author: NSV3CommunityText.s("Publicación anterior", "Earlier post"),
+                text: NSV3CommunityText.s(
+                    "La publicación original ya no está disponible.",
+                    "The original post is no longer available."
+                )
+            )
+        }
+        let author = parent.memberID == "me"
+            ? NSV3CommunityText.s("ti", "you")
+            : (model.member(parent.memberID)?.name ?? parent.fallbackName ?? "NS V3")
+        let excerpt = parent.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NSV3ChatReplyPreview(
+            author: author,
+            text: excerpt.isEmpty ? NSV3CommunityText.s("Archivo adjunto", "Attachment") : excerpt
+        )
+    }
+
+    private func replyButton(for message: NSV3CommunityMessage) -> some View {
+        Button {
+            startReply(to: message)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrowshape.turn.up.left")
+                    .font(.system(size: 9, weight: .semibold))
+                Text(NSV3CommunityText.s("Responder", "Reply"))
+                    .font(.system(size: 9.5, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(0.56))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.white.opacity(0.055)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(model.isSending)
+        .accessibilityLabel(NSV3CommunityText.s("Responder a este mensaje", "Reply to this message"))
+    }
+
+    private func startReply(to message: NSV3CommunityMessage) {
+        guard model.chatChannel == .help, !model.isSending else { return }
+        NSV3Haptics.light()
+        model.replyTarget = message
+        composerFocused = true
+    }
+
+    private func openAttachment(_ attachment: NSV3CommunityAttachment) {
+        guard downloadingAttachmentID == nil else { return }
+        guard let rawURL = attachment.url, let url = URL(string: rawURL) else {
+            attachmentError = NSV3CommunityText.s(
+                "El adjunto aún no está disponible.",
+                "The attachment is not available yet."
+            )
+            return
+        }
+        NSV3Haptics.light()
+        attachmentError = nil
+        downloadingAttachmentID = attachment.id
+        Task { @MainActor in
+            defer { downloadingAttachmentID = nil }
+            do {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 60
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode),
+                      !data.isEmpty else {
+                    attachmentError = NSV3CommunityText.s(
+                        "No se pudo descargar el adjunto. Inténtalo de nuevo.",
+                        "The attachment could not be downloaded. Please try again."
+                    )
+                    return
+                }
+                let folder = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("NSV3Comunidad", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let fileName = attachment.name.isEmpty ? "archivo" : attachment.name
+                let fileURL = folder.appendingPathComponent("\(attachment.id.prefix(8))-\(fileName)")
+                try data.write(to: fileURL, options: .atomic)
+                presentShareSheet(for: fileURL)
+            } catch {
+                attachmentError = NSV3CommunityText.s(
+                    "No se pudo descargar el adjunto. Comprueba tu conexión.",
+                    "The attachment could not be downloaded. Check your connection."
+                )
+            }
+        }
+    }
+
+    private func presentShareSheet(for fileURL: URL) {
+        let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first,
+              let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first,
+              let root = window.rootViewController else {
+            attachmentError = NSV3CommunityText.s(
+                "No se pudo abrir el archivo.",
+                "The file could not be opened."
+            )
+            return
+        }
+        var top = root
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        top.present(activity, animated: true)
     }
 
     @ViewBuilder
@@ -3925,9 +4436,22 @@ struct NSV3CommunityChatView: View {
             }
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
         } else {
+            VStack(alignment: .leading, spacing: 8) {
+                if let reply = model.replyTarget {
+                    replyComposerBanner(reply)
+                }
+                if !model.pendingAttachments.isEmpty {
+                    pendingAttachmentsStrip
+                }
+                if let attachmentError {
+                    Text(attachmentError)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(NSV3Theme.warm)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             HStack(spacing: 8) {
                 TextField(
-                    NSV3CommunityText.s("Escribe en #\(model.chatChannel.title)…", "Write in #\(model.chatChannel.title)…"),
+                    composerPlaceholder,
                     text: $model.chatDraft
                 )
                 .font(.system(size: 12.5))
@@ -3993,7 +4517,166 @@ struct NSV3CommunityChatView: View {
                 .opacity(canSend ? 1 : 0.55)
                 .accessibilityLabel(NSV3CommunityText.s("Enviar mensaje", "Send message"))
             }
+                attachmentBar
+            }
         }
+    }
+
+    private func replyComposerBanner(_ reply: NSV3CommunityMessage) -> some View {
+        let name = reply.memberID == "me"
+            ? NSV3CommunityText.s("ti", "you")
+            : (model.member(reply.memberID)?.name ?? reply.fallbackName ?? "NS V3")
+        let excerpt = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: 8) {
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(NSV3CommunityText.s("Respondiendo a \(name)", "Replying to \(name)"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
+                Text(excerpt.isEmpty ? NSV3CommunityText.s("Archivo adjunto", "Attachment") : excerpt)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.46))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                model.replyTarget = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.07), in: Circle())
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(model.isSending)
+            .accessibilityLabel(NSV3CommunityText.s("Cancelar respuesta", "Cancel reply"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+        )
+    }
+
+    private var pendingAttachmentsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(model.pendingAttachments) { attachment in
+                    HStack(spacing: 7) {
+                        if attachment.isPhoto, let image = attachment.image {
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 38, height: 38)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        } else {
+                            Image(systemName: "doc.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.76))
+                                .frame(width: 30, height: 38)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(attachment.fileName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.86))
+                                .lineLimit(1)
+                            Text(attachmentSize(attachment.data.count))
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(.white.opacity(0.46))
+                        }
+                        .frame(maxWidth: 100, alignment: .leading)
+                        if !model.isSending {
+                            Button {
+                                model.pendingAttachments.removeAll { $0.id == attachment.id }
+                                NSV3Haptics.light()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.72))
+                                    .frame(width: 21, height: 21)
+                                    .background(Color.white.opacity(0.08), in: Circle())
+                            }
+                            .buttonStyle(NSV3PressStyle())
+                            .accessibilityLabel(NSV3CommunityText.s("Quitar adjunto", "Remove attachment"))
+                        }
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+                    )
+                }
+            }
+        }
+    }
+
+    private var attachmentBar: some View {
+        HStack(spacing: 8) {
+            PhotosPicker(
+                selection: $selectedPhotoItems,
+                maxSelectionCount: 4,
+                matching: .images
+            ) {
+                attachmentButtonLabel(
+                    title: NSV3CommunityText.s("Foto", "Photo"),
+                    icon: "photo.fill"
+                )
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(model.isSending || model.pendingAttachments.count >= 4)
+            .opacity(model.isSending || model.pendingAttachments.count >= 4 ? 0.45 : 1)
+
+            Button {
+                showFileImporter = true
+            } label: {
+                attachmentButtonLabel(
+                    title: NSV3CommunityText.s("Archivo", "File"),
+                    icon: "paperclip"
+                )
+            }
+            .buttonStyle(NSV3PressStyle())
+            .disabled(model.isSending || model.pendingAttachments.count >= 4)
+            .opacity(model.isSending || model.pendingAttachments.count >= 4 ? 0.45 : 1)
+
+            Spacer(minLength: 4)
+            Text("\(model.pendingAttachments.count)/4")
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.38))
+        }
+    }
+
+    private func attachmentButtonLabel(title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white.opacity(0.76))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.white.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7))
+    }
+
+    private func attachmentSize(_ bytes: Int) -> String {
+        if bytes >= 1_000_000 { return String(format: "%.1f MB", Double(bytes) / 1_000_000) }
+        if bytes >= 1_000 { return String(format: "%.0f KB", Double(bytes) / 1_000) }
+        return "\(bytes) B"
+    }
+
+    private var composerPlaceholder: String {
+        if model.chatChannel == .help {
+            return NSV3CommunityText.s("Describe tu duda o necesidad…", "Describe your question or need…")
+        }
+        return NSV3CommunityText.s("Escribe en #\(model.chatChannel.title)…", "Write in #\(model.chatChannel.title)…")
     }
 
     private var ideaComposer: some View {
@@ -4118,6 +4801,12 @@ enum NSV3BubbleTheme: String, CaseIterable, Identifiable {
     case rose
     case amber
     case ice
+    case coral
+    case emerald
+    case gold
+    case ocean
+    case orchid
+    case graphite
 
     var id: String { rawValue }
 
@@ -4129,6 +4818,12 @@ enum NSV3BubbleTheme: String, CaseIterable, Identifiable {
         case .rose: return NSV3CommunityText.s("Rosa", "Rose")
         case .amber: return NSV3CommunityText.s("Ámbar", "Amber")
         case .ice: return NSV3CommunityText.s("Hielo", "Ice")
+        case .coral: return NSV3CommunityText.s("Coral", "Coral")
+        case .emerald: return NSV3CommunityText.s("Esmeralda", "Emerald")
+        case .gold: return NSV3CommunityText.s("Dorado", "Gold")
+        case .ocean: return NSV3CommunityText.s("Océano", "Ocean")
+        case .orchid: return NSV3CommunityText.s("Orquídea", "Orchid")
+        case .graphite: return NSV3CommunityText.s("Grafito", "Graphite")
         }
     }
 
@@ -4140,6 +4835,12 @@ enum NSV3BubbleTheme: String, CaseIterable, Identifiable {
         case .rose: return Color(red: 0.98, green: 0.40, blue: 0.70)
         case .amber: return Color(red: 1.0, green: 0.66, blue: 0.26)
         case .ice: return Color(red: 0.51, green: 0.83, blue: 0.98)
+        case .coral: return Color(red: 1.0, green: 0.48, blue: 0.42)
+        case .emerald: return Color(red: 0.20, green: 0.80, blue: 0.56)
+        case .gold: return Color(red: 1.0, green: 0.80, blue: 0.35)
+        case .ocean: return Color(red: 0.11, green: 0.62, blue: 0.85)
+        case .orchid: return Color(red: 0.82, green: 0.38, blue: 0.95)
+        case .graphite: return Color(red: 0.42, green: 0.45, blue: 0.52)
         }
     }
 
@@ -4151,6 +4852,12 @@ enum NSV3BubbleTheme: String, CaseIterable, Identifiable {
         case .rose: return Color(red: 0.55, green: 0.11, blue: 0.41)
         case .amber: return Color(red: 0.62, green: 0.26, blue: 0.06)
         case .ice: return Color(red: 0.22, green: 0.43, blue: 0.62)
+        case .coral: return Color(red: 0.62, green: 0.14, blue: 0.19)
+        case .emerald: return Color(red: 0.02, green: 0.38, blue: 0.27)
+        case .gold: return Color(red: 0.56, green: 0.35, blue: 0.06)
+        case .ocean: return Color(red: 0.02, green: 0.24, blue: 0.52)
+        case .orchid: return Color(red: 0.38, green: 0.10, blue: 0.60)
+        case .graphite: return Color(red: 0.14, green: 0.16, blue: 0.22)
         }
     }
 
@@ -4162,6 +4869,28 @@ enum NSV3BubbleTheme: String, CaseIterable, Identifiable {
         case .rose: return Color(red: 1.0, green: 0.32, blue: 0.66)
         case .amber: return Color(red: 1.0, green: 0.58, blue: 0.22)
         case .ice: return Color(red: 0.42, green: 0.78, blue: 1.0)
+        case .coral: return Color(red: 1.0, green: 0.35, blue: 0.32)
+        case .emerald: return Color(red: 0.12, green: 0.78, blue: 0.48)
+        case .gold: return Color(red: 1.0, green: 0.68, blue: 0.20)
+        case .ocean: return Color(red: 0.12, green: 0.54, blue: 0.94)
+        case .orchid: return Color(red: 0.76, green: 0.30, blue: 0.94)
+        case .graphite: return Color(red: 0.55, green: 0.60, blue: 0.72)
+        }
+    }
+}
+
+enum NSV3BubbleStyle: String, CaseIterable, Identifiable {
+    case glass
+    case solid
+    case neon
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .glass: return NSV3CommunityText.s("Cristal", "Glass")
+        case .solid: return NSV3CommunityText.s("Sólida", "Solid")
+        case .neon: return NSV3CommunityText.s("Neón", "Neon")
         }
     }
 }
@@ -4170,8 +4899,21 @@ struct NSV3BubbleAppearance: Equatable {
     let theme: NSV3BubbleTheme
     let glass: Double
     let glowing: Bool
+    let style: NSV3BubbleStyle
 
-    static let standard = NSV3BubbleAppearance(theme: .mint, glass: 0.56, glowing: true)
+    init(
+        theme: NSV3BubbleTheme,
+        glass: Double,
+        glowing: Bool,
+        style: NSV3BubbleStyle = .glass
+    ) {
+        self.theme = theme
+        self.glass = glass
+        self.glowing = glowing
+        self.style = style
+    }
+
+    static let standard = NSV3BubbleAppearance(theme: .mint, glass: 0.56, glowing: true, style: .glass)
 
     var strength: Double { min(max(glass, 0.20), 0.78) }
     var topOpacity: Double { strength }
@@ -4185,48 +4927,90 @@ struct NSV3ChatBubbleBackground: View {
 
     var body: some View {
         ZStack {
-            shape.fill(.ultraThinMaterial)
-            shape.fill(
-                LinearGradient(
-                    colors: [
-                        appearance.theme.top.opacity(appearance.topOpacity),
-                        appearance.theme.bottom.opacity(appearance.bottomOpacity)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+            switch appearance.style {
+            case .glass:
+                shape.fill(.ultraThinMaterial)
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            appearance.theme.top.opacity(appearance.topOpacity),
+                            appearance.theme.bottom.opacity(appearance.bottomOpacity)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
                 )
-            )
+            case .solid:
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            appearance.theme.top.opacity(0.92),
+                            appearance.theme.bottom.opacity(0.94)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            case .neon:
+                shape.fill(Color.black.opacity(0.34))
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            appearance.theme.top.opacity(0.30),
+                            appearance.theme.bottom.opacity(0.18)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            }
             shape.fill(
                 RadialGradient(
-                    colors: [Color.white.opacity(mine ? 0.18 : 0.12), Color.clear],
+                    colors: [
+                        Color.white.opacity(
+                            appearance.style == .solid ? 0.14 : (mine ? 0.18 : 0.12)
+                        ),
+                        Color.clear
+                    ],
                     center: .topLeading,
                     startRadius: 0,
                     endRadius: 120
                 )
             )
             shape.stroke(
-                LinearGradient(
-                    colors: [
-                        Color.white.opacity(mine ? 0.58 : 0.40),
-                        Color.white.opacity(0.07),
-                        Color.white.opacity(0.15)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 0.9
+                appearance.style == .neon
+                    ? AnyShapeStyle(appearance.theme.glow.opacity(0.86))
+                    : AnyShapeStyle(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(
+                                    appearance.style == .solid ? 0.34 : (mine ? 0.58 : 0.40)
+                                ),
+                                Color.white.opacity(0.07),
+                                Color.white.opacity(0.15)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    ),
+                lineWidth: appearance.style == .neon ? 1.4 : 0.9
             )
         }
         .compositingGroup()
         .shadow(
-            color: appearance.glowing
-                ? appearance.theme.glow.opacity(0.22)
+            color: appearance.glowing || appearance.style == .neon
+                ? appearance.theme.glow.opacity(appearance.style == .neon ? 0.46 : 0.22)
                 : Color.black.opacity(0.20),
-            radius: appearance.glowing ? 13 : 11,
+            radius: appearance.glowing || appearance.style == .neon ? 13 : 11,
             x: 0,
             y: 5
         )
     }
+}
+
+struct NSV3ChatReplyPreview: Equatable {
+    let author: String
+    let text: String
 }
 
 /// One chat bubble. Keeping the timestamp beside the text (instead of a
@@ -4237,20 +5021,95 @@ struct NSV3ChatBubbleContent: View {
     let time: String
     let mine: Bool
     let appearance: NSV3BubbleAppearance
+    let badge: String?
+    let reply: NSV3ChatReplyPreview?
+    let attachments: [NSV3CommunityAttachment]
+    let downloadingAttachmentID: String?
+    let onAttachmentTap: ((NSV3CommunityAttachment) -> Void)?
+
+    init(
+        text: String,
+        time: String,
+        mine: Bool,
+        appearance: NSV3BubbleAppearance,
+        badge: String? = nil,
+        reply: NSV3ChatReplyPreview? = nil,
+        attachments: [NSV3CommunityAttachment] = [],
+        downloadingAttachmentID: String? = nil,
+        onAttachmentTap: ((NSV3CommunityAttachment) -> Void)? = nil
+    ) {
+        self.text = text
+        self.time = time
+        self.mine = mine
+        self.appearance = appearance
+        self.badge = badge
+        self.reply = reply
+        self.attachments = attachments
+        self.downloadingAttachmentID = downloadingAttachmentID
+        self.onAttachmentTap = onAttachmentTap
+    }
+
+    private var photos: [NSV3CommunityAttachment] {
+        attachments.filter(\.isPhoto)
+    }
+
+    private var files: [NSV3CommunityAttachment] {
+        attachments.filter { !$0.isPhoto }
+    }
 
     var body: some View {
         let shape = NSV3ChatBubbleShape(mine: mine)
-        HStack(alignment: .lastTextBaseline, spacing: 6) {
-            Text(text)
-                .font(.system(size: 13.5))
-                .foregroundStyle(.white.opacity(0.97))
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(1)
-            Text(time)
-                .font(.system(size: 8.5, weight: .medium))
-                .foregroundStyle(.white.opacity(mine ? 0.64 : 0.42))
-                .fixedSize(horizontal: true, vertical: false)
+        VStack(alignment: .leading, spacing: 6) {
+            if let badge {
+                Text(badge)
+                    .font(.system(size: 8, weight: .heavy))
+                    .tracking(0.6)
+                    .foregroundStyle(appearance.theme.top.opacity(0.95))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+            }
+            if let reply {
+                replyCard(reply)
+            }
+            if !photos.isEmpty {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 5),
+                        GridItem(.flexible(), spacing: 5)
+                    ],
+                    spacing: 5
+                ) {
+                    ForEach(photos) { attachment in
+                        photoThumbnail(attachment)
+                    }
+                }
+                .frame(width: 224)
+            }
+            ForEach(files) { attachment in
+                fileCard(attachment)
+            }
+            if !text.isEmpty {
+                HStack(alignment: .lastTextBaseline, spacing: 6) {
+                    Text(text)
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.white.opacity(0.97))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                    Text(time)
+                        .font(.system(size: 8.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(mine ? 0.64 : 0.42))
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Text(time)
+                        .font(.system(size: 8.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(mine ? 0.64 : 0.42))
+                }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -4258,6 +5117,156 @@ struct NSV3ChatBubbleContent: View {
         .background {
             NSV3ChatBubbleBackground(mine: mine, appearance: appearance, shape: shape)
         }
+    }
+
+    private func replyCard(_ reply: NSV3ChatReplyPreview) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(appearance.theme.top.opacity(0.85))
+                .frame(width: 2.5)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("↳ \(reply.author)")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .lineLimit(1)
+                Text(reply.text)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
+        .frame(maxWidth: 224, alignment: .leading)
+    }
+
+    private func photoThumbnail(_ attachment: NSV3CommunityAttachment) -> some View {
+        let url = attachment.url.flatMap { URL(string: $0) }
+        return Button {
+            onAttachmentTap?(attachment)
+        } label: {
+            ZStack {
+                Color.white.opacity(0.07)
+                if let url {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        case .failure:
+                            Image(systemName: "photo")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.42))
+                        case .empty:
+                            ProgressView().tint(.white)
+                        @unknown default:
+                            Color.clear
+                        }
+                    }
+                } else {
+                    ProgressView().tint(.white)
+                }
+                if downloadingAttachmentID == attachment.id {
+                    Color.black.opacity(0.32)
+                    ProgressView().tint(.white)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 112)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
+            )
+            .overlay(alignment: .bottomTrailing) {
+                if downloadingAttachmentID != attachment.id {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                        .padding(6)
+                }
+            }
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(url == nil || downloadingAttachmentID != nil)
+        .accessibilityLabel(NSV3CommunityText.s("Abrir foto \(attachment.name)", "Open photo \(attachment.name)"))
+    }
+
+    private func fileCard(_ attachment: NSV3CommunityAttachment) -> some View {
+        let downloading = downloadingAttachmentID == attachment.id
+        return Button {
+            onAttachmentTap?(attachment)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: fileSymbol(attachment))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .frame(width: 32, height: 36)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(attachment.name)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(byteLabel(attachment.bytes))
+                        .font(.system(size: 8.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.46))
+                }
+                Spacer(minLength: 4)
+                if downloading {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: attachment.url == nil ? "clock" : "arrow.down.circle.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(attachment.url == nil ? 0.35 : 0.72))
+                }
+            }
+            .padding(8)
+            .frame(width: 224, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color.white.opacity(0.065))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+            )
+        }
+        .buttonStyle(NSV3PressStyle())
+        .disabled(attachment.url == nil || downloadingAttachmentID != nil)
+        .accessibilityLabel(NSV3CommunityText.s("Abrir archivo \(attachment.name)", "Open file \(attachment.name)"))
+    }
+
+    private func fileSymbol(_ attachment: NSV3CommunityAttachment) -> String {
+        let mime = attachment.mime.lowercased()
+        let ext = (attachment.name as NSString).pathExtension.lowercased()
+        if mime.contains("pdf") || ext == "pdf" { return "doc.text.fill" }
+        if mime.contains("spreadsheet") || mime.contains("ms-excel") || ["xls", "xlsx", "csv"].contains(ext) {
+            return "tablecells.fill"
+        }
+        if mime.contains("presentation") || mime.contains("ms-powerpoint") || ["ppt", "pptx"].contains(ext) {
+            return "play.rectangle.fill"
+        }
+        if mime.contains("zip") || ext == "zip" { return "archivebox.fill" }
+        if mime.hasPrefix("image/") { return "photo.fill" }
+        return "doc.fill"
+    }
+
+    private func byteLabel(_ bytes: Int) -> String {
+        if bytes >= 1_000_000 { return String(format: "%.1f MB", Double(bytes) / 1_000_000) }
+        if bytes >= 1_000 { return String(format: "%.0f KB", Double(bytes) / 1_000) }
+        return "\(bytes) B"
     }
 }
 
@@ -4267,13 +5276,19 @@ struct NSV3BubbleAppearanceSheet: View {
     @AppStorage("nsv3.community.bubbleTheme") private var themeRaw = NSV3BubbleTheme.mint.rawValue
     @AppStorage("nsv3.community.bubbleGlass") private var glass = 0.56
     @AppStorage("nsv3.community.bubbleGlow") private var glowing = true
+    @AppStorage("nsv3.community.bubbleStyle") private var styleRaw = NSV3BubbleStyle.glass.rawValue
 
     private var theme: NSV3BubbleTheme {
         NSV3BubbleTheme(rawValue: themeRaw) ?? .mint
     }
 
     private var appearance: NSV3BubbleAppearance {
-        NSV3BubbleAppearance(theme: theme, glass: glass, glowing: glowing)
+        NSV3BubbleAppearance(
+            theme: theme,
+            glass: glass,
+            glowing: glowing,
+            style: NSV3BubbleStyle(rawValue: styleRaw) ?? .glass
+        )
     }
 
     private let themeColumns = [
@@ -4307,6 +5322,7 @@ struct NSV3BubbleAppearanceSheet: View {
 
                         preview
                         colorPicker
+                        stylePicker
                         glassControls
                         resetRow
                     }
@@ -4467,11 +5483,66 @@ struct NSV3BubbleAppearanceSheet: View {
         )
     }
 
+    private var stylePicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(NSV3CommunityText.s("TIPO DE BURBUJA", "BUBBLE TYPE"))
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(1.1)
+                .foregroundStyle(.white.opacity(0.46))
+            HStack(spacing: 8) {
+                ForEach(NSV3BubbleStyle.allCases) { item in
+                    let selected = (NSV3BubbleStyle(rawValue: styleRaw) ?? .glass) == item
+                    Button {
+                        styleRaw = item.rawValue
+                        NSV3Haptics.light()
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: bubbleStyleIcon(item))
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(item.title)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(.white.opacity(selected ? 0.96 : 0.62))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            Capsule().fill(selected ? theme.top.opacity(0.42) : Color.white.opacity(0.05))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(Color.white.opacity(selected ? 0.34 : 0.09), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(NSV3PressStyle())
+                    .accessibilityLabel(item.title)
+                }
+            }
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 21, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+        )
+    }
+
+    private func bubbleStyleIcon(_ style: NSV3BubbleStyle) -> String {
+        switch style {
+        case .glass: return "drop.fill"
+        case .solid: return "circle.fill"
+        case .neon: return "sparkles"
+        }
+    }
+
     private var resetRow: some View {
         Button {
             themeRaw = NSV3BubbleTheme.mint.rawValue
             glass = 0.56
             glowing = true
+            styleRaw = NSV3BubbleStyle.glass.rawValue
             NSV3Haptics.light()
         } label: {
             Label(
@@ -5805,6 +6876,7 @@ struct NSV3CommunityProfileGuideSheet: View {
             do {
                 if let pickedAvatar {
                     try NSV3ProfileStore.saveAvatar(pickedAvatar)
+                    NSV3ProfileStore.markAvatarManual()
                     avatarRevision = Date().timeIntervalSince1970
                 }
             } catch {
@@ -5863,8 +6935,8 @@ struct NSV3CommunityProfileSheet: View {
 
     private var role: String {
         switch effectiveRole {
-        case "founder": return NSV3CommunityText.s("Creador", "Founder")
-        case "moderator": return NSV3CommunityText.s("Moderador", "Moderator")
+        case "founder": return "Dev"
+        case "moderator": return "Admin"
         default: return NSV3CommunityText.s("Miembro", "Member")
         }
     }
@@ -5967,7 +7039,7 @@ struct NSV3CommunityProfileSheet: View {
                                 .padding(.vertical, 4)
                                 .background(Capsule().fill(NSV3Theme.activeGreen.opacity(0.13)))
                                 .overlay(Capsule().strokeBorder(NSV3Theme.activeGreen.opacity(0.26), lineWidth: 0.6))
-                            if isMe, discordVerified {
+                            if (isMe && discordVerified) || member.verified {
                                 Image(systemName: "checkmark.seal.fill")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(Color(red: 0.28, green: 0.72, blue: 1.0))
@@ -6026,8 +7098,7 @@ struct NSV3CommunityProfileSheet: View {
                         .foregroundStyle(.white.opacity(0.50))
                         HStack(spacing: 7) {
                             roleButton("member", title: NSV3CommunityText.s("Miembro", "Member"))
-                            roleButton("moderator", title: NSV3CommunityText.s("Moderador", "Moderator"))
-                            roleButton("founder", title: NSV3CommunityText.s("Creador", "Founder"))
+                            roleButton("moderator", title: "Admin")
                         }
                         if let roleError {
                             Text(roleError)

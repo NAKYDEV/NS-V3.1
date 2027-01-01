@@ -1157,6 +1157,33 @@ enum NSV3GIFLoader {
 }
 
 enum NSV3ProfileStore {
+    static let discordAvatarSourceKey = "nsv3.profileMedia.avatarSource"
+    static let discordBannerSourceKey = "nsv3.profileMedia.bannerSource"
+    static let discordAvatarAppliedKey = "nsv3.discord.avatar.applied"
+    static let discordBannerAppliedKey = "nsv3.discord.banner.applied"
+
+    /// A manual choice stops automatic Discord replacements until the person
+    /// asks to use their Discord image again.
+    static func markAvatarManual() {
+        UserDefaults.standard.set("manual", forKey: discordAvatarSourceKey)
+        UserDefaults.standard.removeObject(forKey: discordAvatarAppliedKey)
+    }
+
+    static func markBannerManual() {
+        UserDefaults.standard.set("manual", forKey: discordBannerSourceKey)
+        UserDefaults.standard.removeObject(forKey: discordBannerAppliedKey)
+    }
+
+    static func markAvatarFromDiscord(tag: String) {
+        UserDefaults.standard.set("discord", forKey: discordAvatarSourceKey)
+        UserDefaults.standard.set(tag, forKey: discordAvatarAppliedKey)
+    }
+
+    static func markBannerFromDiscord(tag: String) {
+        UserDefaults.standard.set("discord", forKey: discordBannerSourceKey)
+        UserDefaults.standard.set(tag, forKey: discordBannerAppliedKey)
+    }
+
     static var directoryURL: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("NSV3Profile", isDirectory: true)
@@ -1852,6 +1879,7 @@ struct NSV3RootView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.appLanguage) private var language
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("nsv3.accent") private var accentIndex = 0
     @AppStorage("nsv3.customAccentHex") private var customAccentHex = ""
     @AppStorage("nsv3.animations") private var animations = true
@@ -1867,6 +1895,7 @@ struct NSV3RootView: View {
     @AppStorage("nsv3.community.bubbleTheme") private var bubbleTheme = "mint"
     @AppStorage("nsv3.community.bubbleGlass") private var bubbleGlass = 0.56
     @AppStorage("nsv3.community.bubbleGlow") private var bubbleGlow = true
+    @AppStorage("nsv3.community.bubbleStyle") private var bubbleStyle = "glass"
     @StateObject private var syncCenter = NSV3SyncCenter()
     @StateObject private var musicPlayer = NSV3MusicPlayer()
     @StateObject private var updateCenter = NSV3UpdateCenter()
@@ -1919,7 +1948,8 @@ struct NSV3RootView: View {
             String(profileBannerOffsetY),
             bubbleTheme,
             String(bubbleGlass),
-            String(bubbleGlow)
+            String(bubbleGlow),
+            bubbleStyle
         ].joined(separator: "|")
     }
 
@@ -2039,6 +2069,15 @@ struct NSV3RootView: View {
                 displayName: communityDisplayName,
                 initial: true
             )
+        }
+        .task {
+            await NSV3DiscordAuth.shared.syncDiscordMediaAutomatically()
+        }
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active else { return }
+            Task {
+                await NSV3DiscordAuth.shared.syncDiscordMediaAutomatically()
+            }
         }
         .task(id: auth.session?.token) {
             Task { @MainActor in await auth.sendTelemetryIfNeeded() }
@@ -3741,6 +3780,7 @@ struct NSV3SettingsView: View {
                 }
                 do {
                     try NSV3ProfileStore.saveBanner(data)
+                    NSV3ProfileStore.markBannerManual()
                     bannerError = nil
                     bannerRevision = Date().timeIntervalSince1970
                     NSV3Haptics.success()
@@ -3771,6 +3811,7 @@ struct NSV3SettingsView: View {
                 if NSV3GIFLoader.isAnimated(data: data) {
                     do {
                         try NSV3ProfileStore.saveAvatar(data)
+                        NSV3ProfileStore.markAvatarManual()
                         pendingAvatarData = nil
                         pendingAvatarIsNew = false
                         avatarCropApplied = false
@@ -3852,6 +3893,7 @@ struct NSV3SettingsView: View {
                         } else {
                             try NSV3ProfileStore.saveCroppedAvatar(png)
                         }
+                        NSV3ProfileStore.markAvatarManual()
                         avatarCropApplied = true
                         avatarCropError = nil
                     } catch {
@@ -4014,6 +4056,9 @@ struct NSV3SettingsView: View {
                 let downloaded = try? await URLSession.shared.data(from: avatarURL)
                 if let imageData = downloaded?.0, !imageData.isEmpty {
                     try? NSV3ProfileStore.saveAvatar(imageData)
+                    NSV3ProfileStore.markAvatarFromDiscord(
+                        tag: avatar.isEmpty ? "default-\(id)" : avatar
+                    )
                 }
             }
             discordID = id
@@ -4116,11 +4161,11 @@ struct NSV3SettingsView: View {
                             .padding(.vertical, 3)
                             .background(Capsule().fill(accent.opacity(0.13)))
                             .overlay(Capsule().strokeBorder(accent.opacity(0.25), lineWidth: 0.6))
-                        if isVerifiedDiscord {
+                        if isVerifiedDiscord || communityModel.ownVerified {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(Color(red: 0.28, green: 0.72, blue: 1.0))
-                                .accessibilityLabel("Discord verificado")
+                                .accessibilityLabel("Cuenta verificada")
                         }
                         Button {
                             draftName = profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -4405,8 +4450,8 @@ struct NSV3SettingsView: View {
 
     private var communityRoleLabel: String {
         switch communityModel.ownRole {
-        case "founder": return "Creador"
-        case "moderator": return "Moderador"
+        case "founder": return "Dev"
+        case "moderator": return "Admin"
         default: return "Miembro"
         }
     }
@@ -5757,16 +5802,27 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.56"
-    static let build = 56
+    static let version = "3.57"
+    static let build = 57
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let updateNotes: [String] = [
-        "El teclado del chat se cierra al enviar y al cambiar de canal; también se oculta al arrastrar hacia abajo.",
-        "El chat baja automáticamente al último mensaje al abrirlo, al escribir y al enviar.",
-        "Los banners animados de tu cuenta conectada se conservan como GIF con movimiento en tu perfil y se sincronizan para los demás.",
-        "Al volver a usar tu foto o banner de la cuenta conectada se consulta primero su perfil actualizado."
+        "Los roles ahora son Miembro, Admin y Dev. Dev es exclusivo del propietario; Admin puede publicar en Anuncios y marcar ideas como En proceso.",
+        "Las ideas incorporan me gusta con contador y un estado En proceso visible para todos.",
+        "Ayuda se convierte en un tablero: publica tu necesidad, responde con cita y distingue las publicaciones con un emoji de ayuda.",
+        "El chat permite adjuntar hasta 4 fotos o archivos de hasta 20 MB. Las fotos muestran miniatura y los archivos se abren o comparten con un toque.",
+        "Se agregaron seis colores de burbuja y tres tipos de acabado: cristal, sólida y neón.",
+        "La insignia de verificado del propietario ahora se muestra a los demás en el chat y en su perfil.",
+        "La foto y el banner de la cuenta conectada se actualizan automáticamente al abrir la app; las imágenes elegidas a mano se conservan."
     ]
-    static let newFeatures: [String] = []
+    static let newFeatures: [String] = [
+        "Agregada la función para dar me gusta a las ideas y ver cuántos apoyos tiene cada una.",
+        "Agregada la función para que Admin y Dev marquen ideas como En proceso.",
+        "Agregado el tablero de Ayuda para publicar necesidades y responder con cita.",
+        "Agregada la función para adjuntar fotos y archivos en el chat.",
+        "Agregados seis colores nuevos y tres tipos de burbuja: cristal, sólida y neón.",
+        "Agregada la insignia de verificado visible para los demás.",
+        "Agregada la actualización automática de la foto y el banner de la cuenta conectada."
+    ]
 }
 
 struct NSV3UpdateNotice: Equatable {
