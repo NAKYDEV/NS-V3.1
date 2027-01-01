@@ -3757,7 +3757,7 @@ struct NSV3SettingsView: View {
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("De 3 a 20 letras minúsculas, números o guion bajo. Es único y sirve para identificar tu perfil y tus roles.")
+            Text("De 2 a 20 letras minúsculas, números o guion bajo. Solo debe ser único; puede ser el que quieras.")
         }
         .alert("Conectar Discord", isPresented: $showDiscordLink) {
             TextField("ID numérico de Discord", text: $discordDraft)
@@ -5802,26 +5802,14 @@ struct NSV3MusicView: View {
 }
 
 enum NSV3Release {
-    static let version = "3.57"
-    static let build = 57
+    static let version = "3.58"
+    static let build = 58
     static let discordURL = URL(string: "https://discord.gg/nssoftware")!
     static let updateNotes: [String] = [
-        "Los roles ahora son Miembro, Admin y Dev. Dev es exclusivo del propietario; Admin puede publicar en Anuncios y marcar ideas como En proceso.",
-        "Las ideas incorporan me gusta con contador y un estado En proceso visible para todos.",
-        "Ayuda se convierte en un tablero: publica tu necesidad, responde con cita y distingue las publicaciones con un emoji de ayuda.",
-        "El chat permite adjuntar hasta 4 fotos o archivos de hasta 20 MB. Las fotos muestran miniatura y los archivos se abren o comparten con un toque.",
-        "Se agregaron seis colores de burbuja y tres tipos de acabado: cristal, sólida y neón.",
-        "La insignia de verificado del propietario ahora se muestra a los demás en el chat y en su perfil.",
-        "La foto y el banner de la cuenta conectada se actualizan automáticamente al abrir la app; las imágenes elegidas a mano se conservan."
+        "El @usuario acepta ahora desde 2 caracteres (letras, números o guion bajo). Cada miembro puede usar el que quiera mientras esté libre; los duplicados se rechazan."
     ]
     static let newFeatures: [String] = [
-        "Agregada la función para dar me gusta a las ideas y ver cuántos apoyos tiene cada una.",
-        "Agregada la función para que Admin y Dev marquen ideas como En proceso.",
-        "Agregado el tablero de Ayuda para publicar necesidades y responder con cita.",
-        "Agregada la función para adjuntar fotos y archivos en el chat.",
-        "Agregados seis colores nuevos y tres tipos de burbuja: cristal, sólida y neón.",
-        "Agregada la insignia de verificado visible para los demás.",
-        "Agregada la actualización automática de la foto y el banner de la cuenta conectada."
+        "Agregada la opción de elegir un @usuario libre desde 2 caracteres."
     ]
 }
 

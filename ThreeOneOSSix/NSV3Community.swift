@@ -6674,8 +6674,8 @@ struct NSV3CommunityProfileGuideSheet: View {
                                         .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.7)
                                 )
                             Text(NSV3CommunityText.s(
-                                "De 3 a 20 letras minúsculas, números o guion bajo. Es único y sirve para identificar tu cuenta en los roles.",
-                                "3 to 20 lowercase letters, numbers or underscores. It is unique and identifies your account for roles."
+                                "De 2 a 20 letras minúsculas, números o guion bajo. Solo debe ser único; puede ser el nombre que quieras.",
+                                "2 to 20 lowercase letters, numbers or underscores. It only has to be unique; choose any available name."
                             ))
                             .font(.system(size: 9.5))
                             .foregroundStyle(.white.opacity(0.42))
