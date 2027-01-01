@@ -1,0 +1,26 @@
+﻿name: Clean accidental nested source folder
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    if: ${{ github.event.head_commit.message == 'Clean accidental nested source folder trigger' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove nested copy and this workflow
+        run: |
+          set -euo pipefail
+          if [ -d ns_v3_3106 ]; then
+            git config user.name "NS V3 builder"
+            git config user.email "actions@users.noreply.github.com"
+            git rm -r ns_v3_3106
+            git rm .github/workflows/cleanup-nested-source.yml
+            git commit -m "Remove accidental nested source folder"
+            git push
+          fi
