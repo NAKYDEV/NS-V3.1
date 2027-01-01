@@ -1,4 +1,4 @@
-﻿name: Clean accidental nested source folder
+name: Clean accidental nested source folder
 
 on:
   push:
@@ -20,7 +20,6 @@ jobs:
             git config user.name "NS V3 builder"
             git config user.email "actions@users.noreply.github.com"
             git rm -r ns_v3_3106
-            git rm .github/workflows/cleanup-nested-source.yml
             git commit -m "Remove accidental nested source folder"
             git push
           fi
