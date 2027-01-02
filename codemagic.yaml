@@ -4,7 +4,7 @@ workflows:
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
-      xcode: 16.4
+      xcode: 27.2
       vars:
         XCODE_PROJECT: ThreeOneOSSix.xcodeproj
         APP_SCHEME: "3106"
@@ -57,7 +57,7 @@ workflows:
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
-      xcode: 16.4
+      xcode: 27.2
       vars:
         XCODE_PROJECT: ThreeOneOSSix.xcodeproj
         APP_SCHEME: "3106"
@@ -146,7 +146,7 @@ workflows:
     max_build_duration: 60
     instance_type: mac_mini_m2
     environment:
-      xcode: 16.4
+      xcode: 27.2
       vars:
         XCODE_PROJECT: ThreeOneOSSix.xcodeproj
         APP_SCHEME: "3106"
